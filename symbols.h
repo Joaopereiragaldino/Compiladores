@@ -11,6 +11,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 
 #include "struct_compiler.h"
 
@@ -63,6 +64,7 @@ struct st_symbol_func_entry {
     int n_params;
     int implemented; // Flag para verificar se a funcao foi implementada
     int called; // Flag para verificar se a funcao foi chamada
+    type_symbol_table_variables *tsl;
 };
 typedef struct st_symbol_func_entry type_symbol_table_func_entry;
 
@@ -75,20 +77,29 @@ typedef struct st_symbol_func type_symbol_table_func;
 
 
 
+// Tabela de simbolos global e ponteiro de escopo atual
+extern type_symbol_table_variables global_symbol_table_variables;
+extern type_symbol_table_variables *current_scope;
+
 // Prototipos
+
 // Manipulacao da TS de variaveis
 type_symbol_table_entry *sym_find(char *s, type_symbol_table_variables *stv);
 type_symbol_table_entry *sym_declare(char *name, int type, int addr, void *ptr_value, type_symbol_table_variables *stv);
+void *alloc_default_value(int type);
 // Manipulacao da TS de strings
 type_symbol_table_string_entry *sym_string_find(char *s);
 type_symbol_table_string_entry *sym_string_declare(char *s);
 //Manipulacao da TS de funcoes
 type_symbol_table_func_entry *sym_func_find(char *f_name);
 type_symbol_table_func_entry *sym_func_declare(char *name, int type, type_symbol_table_entry params[MAX_PARAMS], int n_params);
+type_symbol_table_entry *sym_find_scope(char *s, type_symbol_table_variables *lc_stv);
+type_symbol_table_variables *sym_func_create_tsl(type_symbol_table_func_entry *func);
 
 void initSymbolTableVariables(type_symbol_table_variables *stv);
 void initSymbolTableString();
 void initSymbolTableFunc();
+
 //Funcoes destinadas a DEBUG
 void printSTVariables(type_symbol_table_variables *stv);
 void printSTString();

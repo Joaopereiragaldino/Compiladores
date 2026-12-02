@@ -16,30 +16,3 @@ nome  db  "                "
 	global main,_start
 main:
 _start:
-
-;le valor para idade
-mov edx,4
-mov ecx,idade
-mov ebx,0
-mov eax,3
-int 0x80
-
-;escreve valor de idade
-mov edx,4
-mov ecx,idade
-mov ebx,1
-mov eax,4
-int 0x80
-	; Atribuicao de string para nome: Compiladores
-
-;escreve valor de nome
-mov edx,4
-mov ecx,nome
-mov ebx,1
-mov eax,4
-int 0x80
-
-;encerra programa
-mov ebx,0
-mov eax,1
-int 0x80

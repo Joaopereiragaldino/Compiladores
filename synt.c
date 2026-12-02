@@ -177,7 +177,19 @@ void func_codes(void) {
             return;
         }
 
-        statements(); // Analisa e compila os comandos internos da funcao
+        // Cria a TSL da funcao uma unica vez (inserida a esquerda da TSG) e define como escopo atual
+        if (func->tsl == NULL) {
+            if (sym_func_create_tsl(func) == NULL) {
+                erro_sintatico = true;
+                return;
+            }
+        }
+        current_scope = func->tsl;
+
+        declarations(); // Processa declaracoes de variaveis locais (inseridas na TSL da funcao)
+        statements();   // Analisa e compila os comandos internos da funcao
+
+        current_scope = &global_symbol_table_variables; // Restaura o escopo global
 
         if (lookahead->tag == END) {
             if (!match(END)) return;
@@ -233,118 +245,95 @@ int declaration (void) {
         
         if (lookahead->tag == ID) {
             strcpy(var_name, lookahead->lexema);
-            search_symbol = sym_find( var_name, &global_symbol_table_variables );
+            // Verifica duplicidade APENAS no escopo atual (permite shadowing entre TSL e TSG)
+            search_symbol = sym_find(var_name, current_scope);
 
-            if( search_symbol != NULL) {
-                printf ("[ERRO] Variavel '%s' ja declarada.\n", var_name); 
+            if (search_symbol != NULL) {
+                printf("[ERRO] Variavel '%s' ja declarada neste escopo.\n", var_name);
                 erro_sintatico = true;
                 return false;
-            } 
+            }
             ok1 = match(ID);
 
-            if(lookahead->tag == SEMICOLON) {
-                void *value_initial = NULL;
-                
-                // Alocacao de valor inicial baseado no tipo genérico
-                if (var_type == INT) {
-                    value_initial = malloc(sizeof(int));
-                    *((int*)value_initial) = 0;
-                } else if (var_type == FLOAT) {
-                    value_initial = malloc(sizeof(float));
-                    *((float*)value_initial) = 0.0f;
-                } else if (var_type == CHAR) {
-                    value_initial = malloc(sizeof(char));
-                    *((char*)value_initial) = '\0';
-                } else if (var_type == STRING) {
-                    value_initial = malloc(MAX_CHAR * sizeof(char));
-                    strcpy((char*)value_initial, "");
-                }
-
-                sym_declare( var_name, var_type, 0, value_initial, &global_symbol_table_variables);
-                
-                ok2 = match(SEMICOLON);
-                return ok1 && ok2;
-            } // Declaracao de FUNCAO
-            else if(lookahead->tag == OPEN_PAR){ // Verifica se eh declaracao de funcao
-            search_func_symbol = sym_func_find(var_name);
-            if(search_func_symbol != NULL){
-                printf("[ERRO] Funcao '%s' ja declarada.\n", var_name);
-                erro_sintatico = true;
-                return false;
-            } 
-            else {
-                if (!match(OPEN_PAR)) return false;
-                //Constroi a lista de parametros
-                type_symbol_table_entry parameters[MAX_PARAMS];
-                int n_params;
-                n_params = 0;
-                char p_name[MAX_CHAR];
-                int p_type;
-
-                while(lookahead->tag != CLOSE_PAR && lookahead->tag != ENDTOKEN){
-                    p_type = lookahead->tag;
-                    if(p_type == INT || p_type == FLOAT || p_type == CHAR || p_type == STRING){
-                        if (n_params >= MAX_PARAMS) {
-                            printf("[ERRO] Quantidade de parametros excede o limite maximo (%d) na declaracao da funcao '%s'.\n", MAX_PARAMS, var_name);
-                            erro_sintatico = true;
-                            return false;
-                        }
-                        if (!match(p_type)) return false;
-                        strcpy(p_name, lookahead->lexema);
-                        if (!match(ID)) return false;
-
-                        if (sym_find(p_name, &global_symbol_table_variables) != NULL) {
-                            printf("[ERRO] Parametro '%s' da funcao '%s' ja existe como variavel/parametro global (parametros sao globais).\n", p_name, var_name);
-                            erro_sintatico = true;
-                            return false;
-                        }
-                        parameters[n_params].type = p_type;
-                        strcpy(parameters[n_params].name, p_name);
-                        n_params++;
-
-                        if(p_type == INT){
-                            void *val_init = malloc(sizeof(int));
-                            *((int*)val_init) = 0;
-                            sym_declare(p_name, p_type, 0, val_init, &global_symbol_table_variables);
-                        }
-                        else if(p_type == FLOAT){
-                            void *val_float = malloc(sizeof(float));
-                            *((float*)val_float) = 0.0f;
-                            sym_declare(p_name, p_type, 0, val_float, &global_symbol_table_variables);
-                        } 
-                        else if(p_type == CHAR){
-                            void *val_char = malloc(sizeof(char));
-                            *((char*)val_char) = '\0';
-                            sym_declare(p_name, p_type, 0, val_char, &global_symbol_table_variables);
-                        }
-                            
-                        else if(p_type == STRING){
-                            void *val_string = malloc(MAX_CHAR * sizeof(char));
-                            strcpy((char*)val_string, "");
-                            sym_declare(p_name, p_type, 0, val_string, &global_symbol_table_variables);
-                        }
-                        
-                        if(lookahead->tag == COMMA){
-                            if (!match(COMMA)) return false;
-                            if(lookahead->tag != INT && lookahead->tag != FLOAT && lookahead->tag != CHAR && lookahead->tag != STRING){
-                                printf("[ERRO] Erro na declaracao de parametro da funcao. Obrigatorio um tipo de dado apos a virgula.\n");
-                                erro_sintatico = true;
-                                return false;
-                            }
-                        }
-                    } else {
-                        break;
-                    }
-                }
-                if (!match(CLOSE_PAR)) return false;
-                if (!match(SEMICOLON)) return false;
-                // Cadastra efetivamente a funcao na TSF com seus parametros
-                if (sym_func_declare(var_name, var_type, parameters, n_params) == NULL) {
+            if (lookahead->tag == SEMICOLON) {
+                if (current_scope == &global_symbol_table_variables && sym_func_find(var_name) != NULL) {
+                    printf("[ERRO] Identificador '%s' ja declarado como funcao.\n", var_name);
                     erro_sintatico = true;
                     return false;
                 }
-                return true;
-            }
+
+                void *value_initial = alloc_default_value(var_type);
+                sym_declare(var_name, var_type, 0, value_initial, current_scope);
+
+                ok2 = match(SEMICOLON);
+                return ok1 && ok2;
+            } // Declaracao de FUNCAO (prototipo so permitido no escopo global)
+            else if (lookahead->tag == OPEN_PAR) {
+                if (current_scope != &global_symbol_table_variables) {
+                    printf("[ERRO] Prototipo de funcao '%s' nao permitido dentro de escopo local.\n", var_name);
+                    erro_sintatico = true;
+                    return false;
+                }
+                search_func_symbol = sym_func_find(var_name);
+                if (search_func_symbol != NULL) {
+                    printf("[ERRO] Funcao '%s' ja declarada.\n", var_name);
+                    erro_sintatico = true;
+                    return false;
+                }
+                else {
+                    if (!match(OPEN_PAR)) return false;
+                    // Constroi a lista de parametros na TSF (nao insere na TSG; TSL sera criada na chamada/processamento)
+                    type_symbol_table_entry parameters[MAX_PARAMS];
+                    int n_params = 0;
+                    char p_name[MAX_CHAR];
+                    int p_type;
+
+                    while (lookahead->tag != CLOSE_PAR && lookahead->tag != ENDTOKEN) {
+                        p_type = lookahead->tag;
+                        if (p_type == INT || p_type == FLOAT || p_type == CHAR || p_type == STRING) {
+                            if (n_params >= MAX_PARAMS) {
+                                printf("[ERRO] Quantidade de parametros excede o limite maximo (%d) na declaracao da funcao '%s'.\n", MAX_PARAMS, var_name);
+                                erro_sintatico = true;
+                                return false;
+                            }
+                            if (!match(p_type)) return false;
+                            strcpy(p_name, lookahead->lexema);
+                            if (!match(ID)) return false;
+
+                            // Verifica se o parametro esta duplicado na propria lista da funcao
+                            int k;
+                            for (k = 0; k < n_params; k++) {
+                                if (strcmp(parameters[k].name, p_name) == 0) {
+                                    printf("[ERRO] Parametro '%s' duplicado na declaracao da funcao '%s'.\n", p_name, var_name);
+                                    erro_sintatico = true;
+                                    return false;
+                                }
+                            }
+                            parameters[n_params].type = p_type;
+                            strcpy(parameters[n_params].name, p_name);
+                            n_params++;
+
+                            if (lookahead->tag == COMMA) {
+                                if (!match(COMMA)) return false;
+                                if (lookahead->tag != INT && lookahead->tag != FLOAT && lookahead->tag != CHAR && lookahead->tag != STRING) {
+                                    printf("[ERRO] Erro na declaracao de parametro da funcao. Obrigatorio um tipo de dado apos a virgula.\n");
+                                    erro_sintatico = true;
+                                    return false;
+                                }
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                    if (!match(CLOSE_PAR)) return false;
+                    if (!match(SEMICOLON)) return false;
+                    // Cadastra efetivamente a funcao na TSF com seus parametros e tsl = NULL
+                    if (sym_func_declare(var_name, var_type, parameters, n_params) == NULL) {
+                        erro_sintatico = true;
+                        return false;
+                    }
+                    return true;
+                }
             } 
             else {
                 printf("[ERRO] Era esperado um ';' ou '(' para reconhecer declaracao de variavel, ou de funcao.\n");
@@ -409,7 +398,7 @@ int statement (void) {
         ok2 = match(SEMICOLON);
 
         if(ok1 && ok2){
-            search_symbol = sym_find(lexeme_of_id, &global_symbol_table_variables);
+            search_symbol = sym_find_scope(lexeme_of_id, current_scope);
             if(search_symbol != NULL){
                 gen_read(lexeme_of_id);
                 return true;
@@ -431,7 +420,7 @@ int statement (void) {
         ok2 = match(SEMICOLON);
 
         if(ok1 && ok2){
-            search_symbol = sym_find(lexeme_of_id, &global_symbol_table_variables);
+            search_symbol = sym_find_scope(lexeme_of_id, current_scope);
             if(search_symbol != NULL){
                 gen_write(lexeme_of_id);
                 return true;
@@ -452,10 +441,10 @@ int statement (void) {
 
         if(lookahead->tag == ASSIGN){
             match(ASSIGN);
-            search_symbol = sym_find(id_name, &global_symbol_table_variables);
+            search_symbol = sym_find_scope(id_name, current_scope);
 
             if (search_symbol == NULL) {
-                printf("[ERRO] Atribuicao invalida: Variavel '%s' nao declarada.\n", lexeme_of_id); 
+                printf("[ERRO] Atribuicao invalida: Variavel '%s' nao declarada.\n", id_name); 
                 erro_sintatico = true;
                 return false;
             }
@@ -466,7 +455,7 @@ int statement (void) {
 
             if (tipo == STRING) {
                 if (tag != STRING_VAL) {
-                    printf("[ERRO] Valor incompativel com a variavel string '%s'.\n", lexeme_of_id);
+                    printf("[ERRO] Valor incompativel com a variavel string '%s'.\n", id_name);
                     erro_sintatico = true;
                     return false;
                 }
@@ -476,7 +465,7 @@ int statement (void) {
             }
             else if (tipo == CHAR) {
                 if (tag != CHAR_VAL) {
-                    printf("[ERRO] Valor incompativel com a variavel char '%s' (esperado: 'x').\n", lexeme_of_id);
+                    printf("[ERRO] Valor incompativel com a variavel char '%s' (esperado: 'x').\n", id_name);
                     erro_sintatico = true;
                     return false;
                 }
@@ -487,7 +476,7 @@ int statement (void) {
             else if (tipo == FLOAT) {
                 char val_float[MAX_CHAR];
                 if (tag != NUM_FLOAT && tag != NUM_INT) {
-                    printf("[ERRO] Valor incompativel com a variavel float '%s' (esperado: numero).\n", lexeme_of_id);
+                    printf("[ERRO] Valor incompativel com a variavel float '%s' (esperado: numero).\n", id_name);
                     erro_sintatico = true;
                     return false;
                 }
@@ -499,7 +488,7 @@ int statement (void) {
             }
             else { // INT
                 if (tag == STRING_VAL || tag == NUM_FLOAT) {
-                    printf("[ERRO] Valor incompativel com a variavel int '%s'.\n", lexeme_of_id);
+                    printf("[ERRO] Valor incompativel com a variavel int '%s'.\n", id_name);
                     erro_sintatico = true;
                     return false;
                 }
@@ -512,7 +501,7 @@ int statement (void) {
                     // Expressao aritmetica: o resultado esta no topo da pilha
                     gen_assign_var(id_name);
                 } else {
-                    printf("[ERRO] Expressao invalida para a variavel '%s'.\n", lexeme_of_id);
+                    printf("[ERRO] Expressao invalida para a variavel '%s'.\n", id_name);
                     erro_sintatico = true;
                     return false;
                 }
@@ -573,6 +562,21 @@ int statement (void) {
                         genAssignString(param_name, lexema_arg);
                     }
                     match(STRING_VAL);
+                }
+                // --- Argumento: variavel (ID puro) para FLOAT, CHAR ou STRING ---
+                else if (arg_tag == ID && (param_type == FLOAT || param_type == STRING || param_type == CHAR)
+                         && (peekChar() == ',' || peekChar() == ')')) {
+                    type_symbol_table_entry *var = sym_find_scope(lookahead->lexema, current_scope);
+                    if (var == NULL) {
+                        printf("[ERRO SEMANTICO] Variavel '%s' nao declarada usada como argumento %d na chamada de '%s'.\n",
+                               lookahead->lexema, cont_params + 1, id_name);
+                        erro_semantico = true;
+                    } else if (var->type != param_type) {
+                        printf("[ERRO SEMANTICO] Tipo do argumento '%s' (arg %d) incompativel com o prototipo na chamada de '%s'.\n",
+                               lookahead->lexema, cont_params + 1, id_name);
+                        erro_semantico = true;
+                    }
+                    match(ID);
                 }
                 // --- Argumento: expressao aritmetica/numerica (INT ou FLOAT) ---
                 else if (arg_tag == NUM_INT || arg_tag == NUM_FLOAT || arg_tag == ID || arg_tag == OPEN_PAR) {
@@ -796,8 +800,6 @@ int statement (void) {
     return false;
 }
 
-
-
 /**
  * @brief Regra de derivação que analiza expressoes booleanas
  *        no padrao 'id op_rel expr'
@@ -991,7 +993,7 @@ int F() {
         type_symbol_table_entry *sym;
         int b1;
         strcpy(lexema, lookahead->lexema);
-        sym = sym_find(lexema, &global_symbol_table_variables);
+        sym = sym_find_scope(lexema, current_scope);
         if (sym == NULL) {
             printf("[ERRO] Variavel '%s' nao declarada.\n", lexema);
             erro_sintatico = true;
@@ -1025,6 +1027,7 @@ int main(int argc, char *argv[]) {
 
     // Inicializa a tabela de simbolo global
     initSymbolTableVariables(&global_symbol_table_variables);
+    current_scope = &global_symbol_table_variables;
     initSymbolTableString();
     initSymbolTableFunc();
 

@@ -8,6 +8,7 @@
 
 //Variaveis globais
 type_symbol_table_variables global_symbol_table_variables;
+type_symbol_table_variables *current_scope = &global_symbol_table_variables;
 type_symbol_table_string symbol_table_string;
 type_symbol_table_func symbol_table_func;
  
@@ -139,12 +140,89 @@ type_symbol_table_func_entry *sym_func_declare(char *name, int type, type_symbol
             symbol_table_func.funcs[pos].params[i].type = params[i].type;            
         }
         symbol_table_func.funcs[pos].n_params = n_params;
+        symbol_table_func.funcs[pos].implemented = 0;
+        symbol_table_func.funcs[pos].called = 0;
+        symbol_table_func.funcs[pos].tsl = NULL;
         symbol_table_func.n_funcs++;
         return &symbol_table_func.funcs[pos];
     } else {
         printf("[ERRO] Limite de declaracao de funções atingido.");
     }
     return NULL;
+}
+
+/**
+ * @brief Aloca e inicializa o valor padrao de uma variavel conforme o tipo.
+ */
+void *alloc_default_value(int type) {
+    void *val = NULL;
+    if (type == INT) {
+        val = malloc(sizeof(int));
+        *((int*)val) = 0;
+    } else if (type == FLOAT) {
+        val = malloc(sizeof(float));
+        *((float*)val) = 0.0f;
+    } else if (type == CHAR) {
+        val = malloc(sizeof(char));
+        *((char*)val) = '\0';
+    } else if (type == STRING) {
+        val = malloc(MAX_CHAR * sizeof(char));
+        strcpy((char*)val, "");
+    }
+    return val;
+}
+
+/**
+ * @brief Aloca uma nova TSL para a funcao, inicializa os parametros nela
+ *        e a insere a esquerda (topo da lista encadeada, apontando para a TSG na base).
+ */
+type_symbol_table_variables *sym_func_create_tsl(type_symbol_table_func_entry *func) {
+    if (func == NULL) {
+        return NULL;
+    }
+
+    if (func->tsl != NULL) {
+        return func->tsl;
+    }
+
+    type_symbol_table_variables *new_tsl = (type_symbol_table_variables *) malloc(sizeof(type_symbol_table_variables));
+    if (new_tsl == NULL) {
+        printf("[ERRO] Falha ao alocar memoria para TSL da funcao '%s'.\n", func->name);
+        return NULL;
+    }
+
+    initSymbolTableVariables(new_tsl);
+
+    // Registra e inicializa os parametros na nova TSL (tratados como variaveis locais)
+    int i;
+    for (i = 0; i < func->n_params; i++) {
+        void *val_init = alloc_default_value(func->params[i].type);
+        sym_declare(func->params[i].name, func->params[i].type, 0, val_init, new_tsl);
+    }
+
+    new_tsl->next = global_symbol_table_variables.next;
+    global_symbol_table_variables.next = new_tsl;
+    func->tsl = new_tsl;
+
+    return new_tsl;
+}
+
+/*
+ * @brief a variavel primeiro na tabela local da funcao atual.
+ * Se nao encontrar, ou se estiver no bloco principal, procura na tabela global.
+ * Retorna NULL se a variavel nao estiver em nenhuma dessas tabelas.
+ */
+type_symbol_table_entry *sym_find_scope(char *s, type_symbol_table_variables *lc_stv) {
+    type_symbol_table_entry *symbol;
+
+    if (lc_stv != NULL && lc_stv != &global_symbol_table_variables) {
+        symbol = sym_find(s, lc_stv);
+        if (symbol != NULL) {
+            return symbol;
+        }
+    }
+
+    return sym_find(s, &global_symbol_table_variables);
 }
 
 /**
@@ -159,6 +237,7 @@ void initSymbolTableVariables(type_symbol_table_variables *stv) {
         strcpy(stv->variable[i].name, "");
         stv->variable[i].type = -1;
         stv->variable[i].addr = 0;
+        stv->variable[i].ptr_value = NULL;
     }
     stv->next = NULL;
 }
@@ -187,6 +266,9 @@ void initSymbolTableFunc() {
         strcpy(symbol_table_func.funcs[i].name, "");
         symbol_table_func.funcs[i].type = 0;
         symbol_table_func.funcs[i].n_params = 0;
+        symbol_table_func.funcs[i].implemented = 0;
+        symbol_table_func.funcs[i].called = 0;
+        symbol_table_func.funcs[i].tsl = NULL;
     }
 }
 
@@ -238,6 +320,10 @@ void printSTFunc() {
         for (j=0; j < symbol_table_func.funcs[i].n_params; j++) {
             printf("\t\ttipo: %d\n", symbol_table_func.funcs[i].params[j].type);
             printf("\t\tnome: %s\n", symbol_table_func.funcs[i].params[j].name);
+        }
+        if (symbol_table_func.funcs[i].tsl != NULL) {
+        printf("\tFuncao[%d].TSL:\n", i);
+        printSTVariables(symbol_table_func.funcs[i].tsl);
         }
     }
 }
