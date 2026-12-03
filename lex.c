@@ -28,7 +28,6 @@ type_token key_words[] = {
 
 /**
  * @brief Processo de inicializacao do lexico. Recebe o arquivo de entrada
- * contendo codigo e carrega-o em memoria.
  * 
  */
 void initLex(char input_file_name[]) {
@@ -54,7 +53,7 @@ type_token *getToken() {
     
     pos_buffer = 0;
     token = (type_token*) malloc(sizeof(type_token));
-    strcpy(buffer, "");
+    strcpy(buffer, ""); //Inicializa o buffer com um \0
     ch = fgetc(input_file);
 
     // Consome espacos, tabulacoes e quebras de linha
@@ -96,7 +95,7 @@ type_token *getToken() {
         }
         ungetc(ch, input_file);
         buffer[pos_buffer] = '\0';
-        key_found = keyWordFind(buffer);
+        key_found = keyWordFind(buffer); //Após pegar a palavra (uma letra + letra OU numero), guarda em key_found a saida da função keyWordFind(buffer)
         if (key_found != NULL) { //Palavra reservada
             token->tag = key_found->tag;
             strcpy(token->lexema, key_found->lexema);
@@ -166,7 +165,7 @@ type_token *getToken() {
     }
     // Verifique se operador -> ' " '
     else if (ch == DOUBLE_QUOTES){
-        ch = fgetc(input_file); // Consome a primeira aspas
+        ch = fgetc(input_file); // Consome o primeiro caractere depois da primeira aspas
 
         // Le os carateres até encontrar a aspa de fechamento ou se estourar o buffer
         while((ch != DOUBLE_QUOTES) && (pos_buffer < MAX_CHAR - 1) && (ch != EOF)){
