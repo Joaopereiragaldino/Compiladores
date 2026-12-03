@@ -11,27 +11,6 @@
 #include "gen.h"
 #include "symbols.h"
 
-/*
- * Gramatica:
- *      program      -> declarations statements
- *      declarations -> declaration declarations | [vazio]
- *      declaration  -> (int|float|char|string) id ;
- *      statements   -> statement statements | [vazio]
- *      statement    -> read id ; | write id ;
- *                    | id = valor ;   (valor conforme o tipo de id:
- *                                      int: expressao | float: numero
- *                                      char: 'x' | string: "texto")
- *                    | if ( B ) bloco [ else bloco ]
- *                    | while ( B ) bloco
- *      bloco        -> ( begin | { ) statements ( end | } )
- *      B            -> B_term { || B_term }
- *      B_term       -> B_fact { && B_fact }
- *      B_fact       -> E op_rel E        (op_rel: == != < > <= >=)
- *      E -> T E' ; E' -> + T E' | - T E' | [vazio]
- *      T -> F T' ; T' -> * F T' | / F T' | [vazio]
- *      F -> ( E ) | num_int | 'c' | id   (id: int ou char)
- */
-
 
 // Prototipos
 int match(int token_tag);

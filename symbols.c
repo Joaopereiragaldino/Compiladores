@@ -208,7 +208,7 @@ type_symbol_table_variables *sym_func_create_tsl(type_symbol_table_func_entry *f
 }
 
 /*
- * @brief a variavel primeiro na tabela local da funcao atual.
+ * @brief Primeiro procura a variavel na tabela local da funcao atual.
  * Se nao encontrar, ou se estiver no bloco principal, procura na tabela global.
  * Retorna NULL se a variavel nao estiver em nenhuma dessas tabelas.
  */

@@ -4,14 +4,14 @@ char c;
 string s;
 int g;
 
-int calculo(int x, int y);
-int mostrar(int valor);
+int calculo(int i, int g);
+int funcao();
 
 {
     i = 0;
     f = 1.5;
     c = 'A';
-    s = "Teste Compilador";
+    s = "Teste Compilador1111111111111111111111ola";
     g = 10;
 
     read i;
@@ -26,15 +26,18 @@ int mostrar(int valor);
         i = i - 1;
     end
 
-    calculo(i, g);
-    mostrar(valor);
 }
 
-int calculo(int x, int y) {
-    x = x + y;
+int calculo(int i, int g){
+    int resultado;
+    resultado = i + g;
 }
 
-int mostrar(int valor) begin
-    valor = valor + 48;
-    write valor;
-end
+int funcao(){
+    int k;
+    int i;
+    int g;
+    i = 3;
+    g = 10;
+    k = i + g;
+}

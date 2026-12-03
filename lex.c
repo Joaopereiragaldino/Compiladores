@@ -165,26 +165,32 @@ type_token *getToken() {
     }
     // Verifique se operador -> ' " '
     else if (ch == DOUBLE_QUOTES){
+        int limit_string = 0;
         ch = fgetc(input_file); // Consome o primeiro caractere depois da primeira aspas
 
         // Le os carateres até encontrar a aspa de fechamento ou se estourar o buffer
-        while((ch != DOUBLE_QUOTES) && (pos_buffer < MAX_CHAR - 1) && (ch != EOF)){
-            buffer[pos_buffer++] = ch;
+        while((ch != DOUBLE_QUOTES) && (ch != EOF)){
+            if(pos_buffer < MAX_CHAR -1){
+                buffer[pos_buffer++] = ch;
+            } else {
+                limit_string = 1;
+            }
             ch = fgetc(input_file);
         }
 
-        if (ch == DOUBLE_QUOTES){
-        //Fecha a string
-        buffer[pos_buffer] = ENDTOKEN; //insere \0 no final da string
-        token->tag = STRING_VAL;
-        strcpy(token->lexema, buffer);
-        token->ptr_value = NULL;
-        }else {
-            // Erro léxico: o arquivo acabou e a string ficou aberta
+        if (ch == EOF) {
             token->tag = ERROR;
             strcpy(token->lexema, "Erro: String nao fechada");
-            token->ptr_value = NULL;
+        } else if (limit_string) {
+            token->tag = ERROR;
+            strcpy(token->lexema, "Erro: String muito longa");
+        } else {
+            buffer[pos_buffer] = '\0';
+            token->tag = STRING_VAL;
+            strcpy(token->lexema, buffer);
         }
+
+        token->ptr_value = NULL;
 
     }
     // Verifica caracteres entre aspas simples (char literal)
