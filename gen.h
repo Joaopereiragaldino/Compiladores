@@ -29,6 +29,10 @@ void gen_and(void);
 void gen_or(void);
 void gen_jal(char *label);
 void gen_jr(void);
+void gen_function_begin(int local_size);
+void gen_function_end(char *label);
+void gen_return_value(char *return_label);
+void gen_function_call(char *label, int argc);
 
 // Funcoes de Geracao de Codigo para Atribuicao
 void genAssignInt(char *id, char *value);

@@ -8,6 +8,50 @@ extern type_symbol_table_string symbol_table_string;
 extern type_symbol_table_func symbol_table_func;
 extern char output_file_name[MAX_CHAR];
 extern FILE *output_file;
+static int current_function_return_type = 0;
+static int current_function_return_count = 0;
+static char current_function_return_label[MAX_TOKSZ];
+static int last_expression_type = INT;
+
+static int parse_function_call(type_symbol_table_func_entry *func) {
+    int argc = 0, valid = true;
+    if (func == NULL || !match(OPEN_PAR)) return false;
+    while (lookahead->tag != CLOSE_PAR && lookahead->tag != ENDTOKEN) {
+        int expected_type;
+        if (argc >= func->n_params) {
+            printf("[ERRO SEMANTICO] Argumentos demais na chamada de '%s'.\n", func->name);
+            erro_sintatico = true;
+            return false;
+        }
+        expected_type = func->params[argc].type;
+        if (expected_type != INT && expected_type != CHAR) {
+            printf("[ERRO SEMANTICO] Chamadas com parametros float/string nao sao suportadas nesta implementacao.\n");
+            erro_sintatico = true;
+            return false;
+        }
+        if (!E()) return false;
+        if (last_expression_type != expected_type) {
+            printf("[ERRO SEMANTICO] Tipo incompativel no argumento %d da funcao '%s'.\n", argc + 1, func->name);
+            erro_sintatico = true;
+            valid = false;
+        }
+        argc++;
+        if (lookahead->tag == COMMA) {
+            if (!match(COMMA)) return false;
+        } else break;
+    }
+    if (!match(CLOSE_PAR)) return false;
+    if (argc != func->n_params) {
+        printf("[ERRO SEMANTICO] Quantidade de argumentos incorreta na chamada de '%s'.\n", func->name);
+        erro_sintatico = true;
+        valid = false;
+    }
+    if (!valid) return false;
+    func->called = 1;
+    gen_function_call(func->label, argc);
+    last_expression_type = func->type;
+    return true;
+}
 
 /**
  * @brief Verifica se o proximo caracter na cadeia eh o esperado
@@ -165,7 +209,9 @@ void func_codes(void) {
             return;
         }
 
-        gen_label(func->label); // Grava o label da funcao no codigo Assembly
+        snprintf(current_function_return_label, sizeof(current_function_return_label), "return_func_%s", f_name);
+        current_function_return_type = var_type;
+        current_function_return_count = 0;
 
         if (lookahead->tag == BEGIN) {
             if (!match(BEGIN)) return;
@@ -187,6 +233,8 @@ void func_codes(void) {
         current_scope = func->tsl;
 
         declarations(); // Processa declaracoes de variaveis locais (inseridas na TSL da funcao)
+        gen_label(func->label); // Declaracoes definem o tamanho do quadro local.
+        gen_function_begin(current_scope->next_local_offset);
         statements();   // Analisa e compila os comandos internos da funcao
 
         current_scope = &global_symbol_table_variables; // Restaura o escopo global
@@ -201,7 +249,11 @@ void func_codes(void) {
             return;
         }
 
-        gen_jr(); // Gera instrucao de retorno (ret)
+        if (current_function_return_count == 0) {
+            printf("[ERRO SEMANTICO] A funcao '%s' deve conter ao menos um comando return.\n", f_name);
+            erro_sintatico = true;
+        }
+        gen_function_end(current_function_return_label);
         func->implemented = 1;
     }
     // Verifica se alguma funcao chamada nao foi implementada
@@ -263,7 +315,11 @@ int declaration (void) {
                 }
 
                 void *value_initial = alloc_default_value(var_type);
-                sym_declare(var_name, var_type, 0, value_initial, current_scope);
+                type_symbol_table_entry *declared = sym_declare(var_name, var_type, 0, value_initial, current_scope);
+                if (current_scope != &global_symbol_table_variables && declared != NULL) {
+                    current_scope->next_local_offset += 8;
+                    declared->addr = -current_scope->next_local_offset;
+                }
 
                 ok2 = match(SEMICOLON);
                 return ok1 && ok2;
@@ -356,6 +412,7 @@ int declaration (void) {
             var_type == END         || 
             var_type == CLOSE_BRACE ||
             var_type == BEGIN       ||
+            var_type == RETURN      ||
             var_type == OPEN_BRACE) {
         return false;         
     } else {
@@ -434,6 +491,23 @@ int statement (void) {
             return false;
         }
     }
+    else if (lookahead->tag == RETURN) {
+        if (current_function_return_type == 0) {
+            printf("[ERRO SEMANTICO] Comando return fora de uma funcao.\n");
+            erro_sintatico = true;
+            return false;
+        }
+        if (!match(RETURN) || !E()) return false;
+        if (last_expression_type != current_function_return_type) {
+            printf("[ERRO SEMANTICO] Tipo do valor retornado incompativel com o tipo declarado da funcao.\n");
+            erro_sintatico = true;
+            return false;
+        }
+        if (!match(SEMICOLON)) return false;
+        current_function_return_count++;
+        gen_return_value(current_function_return_label);
+        return true;
+    }
     else if (lookahead->tag == ID) { 
         char id_name[MAX_CHAR];
         strcpy(id_name,lookahead->lexema);
@@ -464,14 +538,17 @@ int statement (void) {
                 if (!match(STRING_VAL)) return false;
             }
             else if (tipo == CHAR) {
-                if (tag != CHAR_VAL) {
-                    printf("[ERRO] Valor incompativel com a variavel char '%s' (esperado: 'x').\n", id_name);
+                if (tag == CHAR_VAL) {
+                    *((char*)search_symbol->ptr_value) = lookahead->lexema[0];
+                    genAssignChar(id_name, lookahead->lexema);
+                    if (!match(CHAR_VAL)) return false;
+                } else if (E() && last_expression_type == CHAR) {
+                    gen_assign_var(id_name);
+                } else {
+                    printf("[ERRO] Valor incompativel com a variavel char '%s'.\n", id_name);
                     erro_sintatico = true;
                     return false;
                 }
-                *((char*)search_symbol->ptr_value) = lookahead->lexema[0];
-                genAssignChar(id_name, lookahead->lexema);
-                if (!match(CHAR_VAL)) return false;
             }
             else if (tipo == FLOAT) {
                 char val_float[MAX_CHAR];
@@ -497,7 +574,7 @@ int statement (void) {
                     *((int*)search_symbol->ptr_value) = atoi(lookahead->lexema);
                     genAssignInt(id_name, lookahead->lexema);
                     if (!match(NUM_INT)) return false;
-                } else if (E()) {
+                } else if (E() && last_expression_type == INT) {
                     // Expressao aritmetica: o resultado esta no topo da pilha
                     gen_assign_var(id_name);
                 } else {
@@ -510,151 +587,15 @@ int statement (void) {
         }
         // Verifica se eh uma chamada de funcao
         else if(lookahead->tag == OPEN_PAR){
-            match(OPEN_PAR);
-
             search_symbol_func = sym_func_find(id_name);
             if (search_symbol_func == NULL) {
                 printf("[ERRO SEMANTICO] Funcao '%s' nao declarada/prototipada.\n", id_name);
                 erro_sintatico = true;
                 return false;
             }
-            
-            int cont_params = 0;
-            int erro_semantico = false;
-
-            while(lookahead->tag != CLOSE_PAR && lookahead->tag != ENDTOKEN){
-                int arg_tag = lookahead->tag;
-                char *param_name;
-                int param_type;
-
-                if (cont_params >= search_symbol_func->n_params) {
-                    printf("[ERRO SEMANTICO] Chamada de '%s' com argumentos demais (prototipo declara %d).\n",
-                           id_name, search_symbol_func->n_params);
-                    erro_semantico = true;
-                    while (lookahead->tag != CLOSE_PAR && lookahead->tag != ENDTOKEN && lookahead->tag != SEMICOLON) {
-                        lookahead = getToken();
-                    }
-                    break;
-                }
-                param_name = search_symbol_func->params[cont_params].name;
-                param_type = search_symbol_func->params[cont_params].type;
-
-                // --- Argumento: constante CHAR ---
-                if (arg_tag == CHAR_VAL) {
-                    if (param_type != CHAR) {
-                        printf("[ERRO SEMANTICO] Argumento %d (char) incompativel com o prototipo na chamada de '%s'.\n", cont_params + 1, id_name);
-                        erro_semantico = true;
-                    } else {
-                        char lexema_arg[MAX_CHAR];
-                        strcpy(lexema_arg, lookahead->lexema);
-                        genAssignChar(param_name, lexema_arg);
-                    }
-                    match(CHAR_VAL);
-                }
-                // --- Argumento: constante STRING ---
-                else if (arg_tag == STRING_VAL) {
-                    if (param_type != STRING) {
-                        printf("[ERRO SEMANTICO] Argumento %d (string) incompativel com o prototipo na chamada de '%s'.\n", cont_params + 1, id_name);
-                        erro_semantico = true;
-                    } else {
-                        char lexema_arg[MAX_CHAR];
-                        strcpy(lexema_arg, lookahead->lexema);
-                        genAssignString(param_name, lexema_arg);
-                    }
-                    match(STRING_VAL);
-                }
-                // --- Argumento: variavel (ID puro) para FLOAT, CHAR ou STRING ---
-                else if (arg_tag == ID && (param_type == FLOAT || param_type == STRING || param_type == CHAR)
-                         && (peekChar() == ',' || peekChar() == ')')) {
-                    type_symbol_table_entry *var = sym_find_scope(lookahead->lexema, current_scope);
-                    if (var == NULL) {
-                        printf("[ERRO SEMANTICO] Variavel '%s' nao declarada usada como argumento %d na chamada de '%s'.\n",
-                               lookahead->lexema, cont_params + 1, id_name);
-                        erro_semantico = true;
-                    } else if (var->type != param_type) {
-                        printf("[ERRO SEMANTICO] Tipo do argumento '%s' (arg %d) incompativel com o prototipo na chamada de '%s'.\n",
-                               lookahead->lexema, cont_params + 1, id_name);
-                        erro_semantico = true;
-                    }
-                    match(ID);
-                }
-                // --- Argumento: expressao aritmetica/numerica (INT ou FLOAT) ---
-                else if (arg_tag == NUM_INT || arg_tag == NUM_FLOAT || arg_tag == ID || arg_tag == OPEN_PAR) {
-                    if (param_type == FLOAT) {
-                        // Argumento float: apenas constante float/int simples
-                        char lexema_arg[MAX_CHAR + 4];
-                        strcpy(lexema_arg, lookahead->lexema);
-                        if (arg_tag == NUM_INT) {
-                            strcat(lexema_arg, ".0");
-                            genAssignFloat(param_name, lexema_arg);
-                            match(NUM_INT);
-                        } else if (arg_tag == NUM_FLOAT) {
-                            genAssignFloat(param_name, lexema_arg);
-                            match(NUM_FLOAT);
-                        } else {
-                            printf("[ERRO SEMANTICO] Argumento %d incompativel com parametro float na chamada de '%s'.\n", cont_params + 1, id_name);
-                            erro_semantico = true;
-                            while (lookahead->tag != CLOSE_PAR && lookahead->tag != ENDTOKEN && lookahead->tag != SEMICOLON && lookahead->tag != COMMA)
-                                lookahead = getToken();
-                        }
-                    } else if (param_type == INT) {
-                        // Argumento int: pode ser expressao aritmetica completa (E)
-                        if (E()) {
-                            gen_assign_var(param_name);
-                        } else {
-                            printf("[ERRO] Expressao invalida no argumento %d da chamada de '%s'.\n", cont_params + 1, id_name);
-                            erro_semantico = true;
-                            while (lookahead->tag != CLOSE_PAR && lookahead->tag != ENDTOKEN && lookahead->tag != SEMICOLON && lookahead->tag != COMMA)
-                                lookahead = getToken();
-                        }
-                    } else if (param_type == STRING || param_type == CHAR) {
-                        printf("[ERRO SEMANTICO] Argumento %d (numero/id) incompativel com o prototipo na chamada de '%s'.\n", cont_params + 1, id_name);
-                        erro_semantico = true;
-                        while (lookahead->tag != CLOSE_PAR && lookahead->tag != ENDTOKEN && lookahead->tag != SEMICOLON && lookahead->tag != COMMA)
-                            lookahead = getToken();
-                    }
-                }
-                // --- Tipo desconhecido/incompativel ---
-                else {
-                    printf("[ERRO SEMANTICO] Argumento %d incompativel com o prototipo na chamada de '%s'.\n", cont_params + 1, id_name);
-                    erro_semantico = true;
-                    while (lookahead->tag != CLOSE_PAR && lookahead->tag != ENDTOKEN && lookahead->tag != SEMICOLON) {
-                        lookahead = getToken();
-                    }
-                    break;
-                }
-                cont_params++;
-
-                if (lookahead->tag == COMMA) {
-                    match(COMMA);
-                } else {
-                    break;
-                }
-            }
-
-            // Verifica quantidade total de parametros
-            if (cont_params != search_symbol_func->n_params && !erro_semantico) {
-                printf("[ERRO SEMANTICO] Quantidade incorreta de argumentos na chamada de '%s'. Esperado: %d, Informado: %d.\n",
-                       id_name, search_symbol_func->n_params, cont_params);
-                erro_semantico = true;
-            }
-
-            if (!match(CLOSE_PAR)){
-                printf("[ERRO] Era esperado ')' no fechamento da chamada de '%s'.\n", id_name);
-                erro_sintatico = true;
-                return false;
-            }
-
-            int ok_semi = match(SEMICOLON);
-
-            if (!erro_semantico && ok_semi) {
-                search_symbol_func->called = 1;
-                gen_jal(search_symbol_func->label); // Gera instrucao JAL (call)
-                return true;
-            } else {
-                erro_sintatico = true;
-                return false;
-            }
+            if (!parse_function_call(search_symbol_func)) return false;
+            fprintf(output_file, "\tadd rsp, 8\n"); /* descarte do resultado */
+            return match(SEMICOLON);
         }
         else {
             printf("[ERRO] Esperado '=' ou '(' apos o identificador '%s'.\n", id_name);
@@ -884,6 +825,7 @@ int ER() {
         match(PLUS);
         b1 = T();
         genAdd();
+        last_expression_type = INT;
         if (b1) 
             b2 = ER();
         return b1 && b2;
@@ -892,6 +834,7 @@ int ER() {
         match(MINUS);
         b1 = T();
         genSub();
+        last_expression_type = INT;
         if (b1)
             b2 = ER();
         return b1 && b2;      
@@ -927,6 +870,7 @@ int TR() {
         match(MULT);
         b1 = F();
         genMult();
+        last_expression_type = INT;
         if (b1)
             b2 = TR();
         return b1 && b2;
@@ -935,6 +879,7 @@ int TR() {
         match(DIV);
         b1 = F();
         genDiv();
+        last_expression_type = INT;
         if (b1)
             b2 = TR();
         return b1 && b2;
@@ -974,6 +919,7 @@ int F() {
         strcpy(lexema, lookahead->lexema);
         b1 = match(NUM_INT);
         genNum(lexema);
+        last_expression_type = INT;
         return b1;
     } else if (lookahead->tag == NUM_FLOAT) {
         // As contas sao feitas com inteiros (registradores de 64 bits)
@@ -987,6 +933,7 @@ int F() {
         sprintf(lexema, "%d", (unsigned char) lookahead->lexema[0]);
         b1 = match(CHAR_VAL);
         genNum(lexema);
+        last_expression_type = CHAR;
         return b1;
     } else if (lookahead->tag == ID) {
         char lexema[MAX_TOKEN];
@@ -994,22 +941,47 @@ int F() {
         int b1;
         strcpy(lexema, lookahead->lexema);
         sym = sym_find_scope(lexema, current_scope);
-        if (sym == NULL) {
+        if (sym == NULL && lookahead->tag == ID) {
+            /* Funcao ou identificador nao declarado: consome o nome para
+               distinguir a chamada do erro de variavel. */
+            b1 = match(ID);
+            if (lookahead->tag == OPEN_PAR) {
+                type_symbol_table_func_entry *func = sym_func_find(lexema);
+                if (func == NULL) {
+                    printf("[ERRO SEMANTICO] Funcao '%s' nao declarada/prototipada.\n", lexema);
+                    erro_sintatico = true;
+                    return false;
+                }
+                return parse_function_call(func);
+            }
             printf("[ERRO] Variavel '%s' nao declarada.\n", lexema);
             erro_sintatico = true;
             return false;
         }
-        if (sym->type == FLOAT || sym->type == STRING) {
-            printf("[ERRO] Variavel '%s' (float/string) nao pode ser usada em expressoes.\n", lexema);
-            erro_sintatico = true;
-            return false;
+        if (sym == NULL) return false;
+        if (lookahead->tag == ID) {
+            /* A funcao e reconhecida depois de consumir o identificador. */
+            b1 = match(ID);
+            if (lookahead->tag == OPEN_PAR) {
+                type_symbol_table_func_entry *func = sym_func_find(lexema);
+                if (func == NULL) {
+                    printf("[ERRO SEMANTICO] '%s' nao e uma funcao declarada.\n", lexema);
+                    erro_sintatico = true;
+                    return false;
+                }
+                return parse_function_call(func);
+            }
+            if (sym->type == FLOAT || sym->type == STRING) {
+                printf("[ERRO] Variavel '%s' (float/string) nao pode ser usada em expressoes.\n", lexema);
+                erro_sintatico = true;
+                return false;
+            }
+            last_expression_type = sym->type;
+            if (sym->type == CHAR) gen_push_char(lexema);
+            else gen_push_var(lexema);
+            return b1;
         }
-        b1 = match(ID);
-        if (sym->type == CHAR)
-            gen_push_char(lexema);  // le so 1 byte
-        else
-            gen_push_var(lexema);   // le 4 bytes (int)
-        return b1;
+        return false;
     } else {
         return false;
     }

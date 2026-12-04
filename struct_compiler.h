@@ -43,6 +43,7 @@
 #define CHAR 267
 #define BEGIN 268
 #define END 269
+#define RETURN 276
 
 //Operadores 
 #define EQUAL 270 // ==

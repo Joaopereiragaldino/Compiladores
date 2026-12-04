@@ -66,7 +66,7 @@ type_symbol_table_string_entry *sym_string_find(char *s) {
     int i;
     type_symbol_table_string_entry *str = NULL;
     for (i = 0; i < symbol_table_string.n_strings; i++ ) {
-        if ( strcmp(symbol_table_string.string[i].value, s) ) {
+        if ( strcmp(symbol_table_string.string[i].value, s) == 0) {
             str = &(symbol_table_string.string[i]);
         }
     }
@@ -181,9 +181,9 @@ type_symbol_table_variables *sym_func_create_tsl(type_symbol_table_func_entry *f
         return NULL;
     }
 
-    if (func->tsl != NULL) {
-        return func->tsl;
-    }
+    /* A funcao possui uma TSL de metadados; cada invocacao recebe um novo
+       quadro de pilha, portanto recursao nao reutiliza valores locais. */
+    if (func->tsl != NULL) return func->tsl;
 
     type_symbol_table_variables *new_tsl = (type_symbol_table_variables *) malloc(sizeof(type_symbol_table_variables));
     if (new_tsl == NULL) {
@@ -192,12 +192,14 @@ type_symbol_table_variables *sym_func_create_tsl(type_symbol_table_func_entry *f
     }
 
     initSymbolTableVariables(new_tsl);
+    new_tsl->next_local_offset = 0;
 
     // Registra e inicializa os parametros na nova TSL (tratados como variaveis locais)
     int i;
     for (i = 0; i < func->n_params; i++) {
         void *val_init = alloc_default_value(func->params[i].type);
-        sym_declare(func->params[i].name, func->params[i].type, 0, val_init, new_tsl);
+        int param_offset = 16 + 8 * (func->n_params - 1 - i);
+        sym_declare(func->params[i].name, func->params[i].type, param_offset, val_init, new_tsl);
     }
 
     new_tsl->next = global_symbol_table_variables.next;
@@ -240,6 +242,7 @@ void initSymbolTableVariables(type_symbol_table_variables *stv) {
         stv->variable[i].ptr_value = NULL;
     }
     stv->next = NULL;
+    stv->next_local_offset = 0;
 }
 
 /**

@@ -3,9 +3,22 @@
 
 // Inclusao explicita de variaveis globais de outro contexto (symbols.h)
 extern type_symbol_table_variables global_symbol_table_variables;
+extern type_symbol_table_variables *current_scope;
 extern type_symbol_table_string symbol_table_string;
 char output_file_name[MAX_CHAR];
 FILE *output_file;
+
+static void symbol_operand(char *id, char *out, size_t out_size) {
+    type_symbol_table_entry *sym = sym_find_scope(id, current_scope);
+    if (sym != NULL && current_scope != &global_symbol_table_variables) {
+        if (sym->addr >= 0)
+            snprintf(out, out_size, "[rbp + %d]", sym->addr);
+        else
+            snprintf(out, out_size, "[rbp - %d]", -sym->addr);
+    } else {
+        snprintf(out, out_size, "[rel %s]", id);
+    }
+}
 
 /**
  * @brief Funcao que gera codigo de montagem para SOMA
@@ -74,6 +87,26 @@ void gen_or(void) {
 void gen_jal(char *label) {
     fprintf(output_file, "\t;chamada de funcao\n");
     fprintf(output_file, "\tcall %s\n", label);
+}
+
+void gen_function_call(char *label, int argc) {
+    fprintf(output_file, "\tcall %s\n", label);
+    if (argc > 0) fprintf(output_file, "\tadd rsp, %d\n", argc * 8);
+    fprintf(output_file, "\tpush rax\n");
+}
+
+void gen_function_begin(int local_size) {
+    int frame_size = (local_size + 15) & ~15;
+    fprintf(output_file, "\tpush rbp\n\tmov rbp, rsp\n");
+    if (frame_size > 0) fprintf(output_file, "\tsub rsp, %d\n", frame_size);
+}
+
+void gen_function_end(char *label) {
+    fprintf(output_file, "%s:\n\tmov rsp, rbp\n\tpop rbp\n\tret\n", label);
+}
+
+void gen_return_value(char *return_label) {
+    fprintf(output_file, "\tpop rax\n\tjmp %s\n", return_label);
 }
 
 /**
@@ -286,17 +319,25 @@ void gen_bool_label_name(char *name) {
  * @brief Gera codigo para atribuir um valor calculado na expressao (no topo da pilha) a variavel
  */
 void gen_assign_var(char *id) {
+    char operand[128];
+    type_symbol_table_entry *sym = sym_find_scope(id, current_scope);
+    symbol_operand(id, operand, sizeof(operand));
     fprintf(output_file, "\t; Atribuicao de valor em variavel\n");
     fprintf(output_file, "\tpop rax\n");
-    fprintf(output_file, "\tmov dword [%s], eax\n", id);
+    if (sym != NULL && sym->type == CHAR)
+        fprintf(output_file, "\tmov byte %s, al\n", operand);
+    else
+        fprintf(output_file, "\tmov dword %s, eax\n", operand);
 }
 
 /**
  * @brief Empilha o valor da variavel para contas e comparacoes
  */
 void gen_push_var(char *id) {
+    char operand[128];
+    symbol_operand(id, operand, sizeof(operand));
     fprintf(output_file, "\t; Empilha variavel %s\n", id);
-    fprintf(output_file, "\tmov eax, dword [%s]\n", id);
+    fprintf(output_file, "\tmov eax, dword %s\n", operand);
     fprintf(output_file, "\tpush rax\n");
 }
 
@@ -306,22 +347,27 @@ void gen_push_var(char *id) {
  * @brief Empilha o valor de uma variavel CHAR (1 byte) estendido com zeros
  */
 void gen_push_char(char *id) {
+    char operand[128];
+    symbol_operand(id, operand, sizeof(operand));
     fprintf(output_file, "\t; Empilha variavel char %s\n", id);
-    fprintf(output_file, "\tmovzx eax, byte [%s]\n", id);
+    fprintf(output_file, "\tmovzx eax, byte %s\n", operand);
     fprintf(output_file, "\tpush rax\n");
 }
 
 // Emissao de instrucoes de Atribuicao no arquivo NASM (.asm)
 void genAssignInt(char *id, char *value) {
-    fprintf(output_file, "\tmov dword [%s], %s\n", id, value);
+    char operand[128]; symbol_operand(id, operand, sizeof(operand));
+    fprintf(output_file, "\tmov dword %s, %s\n", operand, value);
 }
 
 void genAssignFloat(char *id, char *value) {
-    fprintf(output_file, "\tmov dword [%s], __float32__(%s)\n", id, value);
+    char operand[128]; symbol_operand(id, operand, sizeof(operand));
+    fprintf(output_file, "\tmov dword %s, __float32__(%s)\n", operand, value);
 }
 
 void genAssignChar(char *id, char *value) {
-    fprintf(output_file, "\tmov byte [%s], '%c'\n", id, value[0]);
+    char operand[128]; symbol_operand(id, operand, sizeof(operand));
+    fprintf(output_file, "\tmov byte %s, '%c'\n", operand, value[0]);
 }
 
 void genAssignString(char *id, char *value) {
@@ -334,6 +380,7 @@ void genAssignString(char *id, char *value) {
  * @param lexeme_of_id nome do identificador
  */
 void gen_read(char *lexeme_of_id) {
+    char operand[128]; symbol_operand(lexeme_of_id, operand, sizeof(operand));
     /* Para o contexto de uso do comando SCANF:
     fprintf(output_file, "mov rdi, fmtstr0\n");
     fprintf(output_file, "mov rsi, %s\n", lexeme_of_id);
@@ -342,7 +389,7 @@ void gen_read(char *lexeme_of_id) {
     
     fprintf(output_file, "\n\t;le valor para %s\n", lexeme_of_id);
     fprintf(output_file, "\tmov edx,4\n");
-    fprintf(output_file, "\tmov ecx,%s\n", lexeme_of_id);
+    fprintf(output_file, "\tlea ecx,%s\n", operand);
     fprintf(output_file, "\tmov ebx,0\n");
     fprintf(output_file, "\tmov eax,3\n");
     fprintf(output_file, "\tint 0x80\n");
@@ -354,6 +401,7 @@ void gen_read(char *lexeme_of_id) {
  * @param lexeme_of_id nome do identificador
  */
 void gen_write(char *lexeme_of_id) {
+    char operand[128]; symbol_operand(lexeme_of_id, operand, sizeof(operand));
     /*fprintf(output_file, "mov rdi, fmtstr0\n");
     fprintf(output_file, "mov rsi, [rel %s]\n", lexeme_of_id);
     fprintf(output_file, "mov rax, 0\n");
@@ -361,7 +409,7 @@ void gen_write(char *lexeme_of_id) {
 
     fprintf(output_file, "\n\t;escreve valor de %s\n", lexeme_of_id);
     fprintf(output_file, "\tmov edx,4\n");
-    fprintf(output_file, "\tmov ecx,%s\n", lexeme_of_id);
+    fprintf(output_file, "\tlea ecx,%s\n", operand);
     fprintf(output_file, "\tmov ebx,1\n");
     fprintf(output_file, "\tmov eax,4\n");
     fprintf(output_file, "\tint 0x80\n");

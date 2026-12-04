@@ -37,6 +37,7 @@ struct st_symbol_table_variables {
     type_symbol_table_entry variable[MAX_SYMBOLS];
     int n_variables;
     struct st_symbol_table_variables *next;
+    int next_local_offset;
 };
 typedef struct st_symbol_table_variables type_symbol_table_variables;
 
