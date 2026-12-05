@@ -1,42 +1,6 @@
-int i;
-float f;
-char c;
-string s;
-int g;
-
-int calculo(int i, int g);
-int funcao();
-
-{
-    i = 0;
-    f = 1.5;
-    c = 'A';
-    s = "Teste Compilador";
-    g = 10;
-
-    read i;
-
-    if (i < 10) {
-        i = i + 1;
-    } else {
-        i = 0;
-    }
-
-    while (i > 0) begin
-        i = i - 1;
-    end
-}
-
-int calculo(int i, int g){
-    int resultado;
-    resultado = i + g;
-}
-
-int funcao(){
-    int k;
-    int i;
-    int g;
-    i = 3;
-    g = 10;
-    k = i + g;
+int main() {
+    int x;
+    x = 5;
+    write x;
+    return 0;
 }

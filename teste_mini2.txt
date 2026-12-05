@@ -1,21 +1,14 @@
-int i;
-int global;
+int inc(int a);
 
-int calculo(int x, int y);
-int mostrar(int valor);
-
-begin
-    i = 5;
-    global = 10;
-
-    calculo(i + 5, global);
-    mostrar(i);
-end
-
-int calculo(int x, int y) {
-    x = x + y;
+int main() {
+    int r;
+    r = inc(1);
+    r = inc(r);
+    r = inc(r);
+    write r;
+    return 0;
 }
 
-int mostrar(int valor) begin
-    write valor;
-end
+int inc(int a) {
+    return a + 1;
+}

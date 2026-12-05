@@ -22,7 +22,6 @@
 #define MAX_STRINGSZ 512
 #define MAX_STRINGS 64
 #define MAX_TOKSZ 256 
-/* Limite didatico de chamadas ativas simultaneas por funcao. */
 #define MAX_ACTIVATION_DEPTH 128
 #define ACTIVATION_SLOT_SIZE MAX_CHAR
 

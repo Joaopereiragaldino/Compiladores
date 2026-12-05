@@ -1,9 +1,12 @@
-int calculo(int x, int y);
+int soma(int a, int b);
 
-begin
-    calculo(x + 1, y);
-end
+int main() {
+    int r;
+    r = soma(10, 20);
+    write r;
+    return 0;
+}
 
-int calculo(int x, int y) {
-    x = x + y;
+int soma(int a, int b) {
+    return a + b;
 }
