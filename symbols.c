@@ -48,7 +48,6 @@ type_symbol_table_entry *sym_find(char *s, type_symbol_table_variables *stv) {
         stv->variable[n_var].ptr_value = ptr_value;
         strcpy(stv->variable[n_var].name, name);
         stv->n_variables++;
-        //n_var = stv->n_variables;
         return &(stv->variable[n_var]);
 	} else {
         printf("[ERRO] Limite de declaracao (quantidade) de variaveis atingido.\n");
@@ -82,10 +81,10 @@ type_symbol_table_string_entry *sym_string_find(char *s) {
 type_symbol_table_string_entry *sym_string_declare(char *s) {
     static int str_label_count = 0;
 
-    if ( symbol_table_string.n_strings < MAX_STRINGS ) {
+    if ( symbol_table_string.n_strings < MAX_STRINGS && strlen(s) < MAX_STRINGSZ ) {
         int n_str;
         char str_name[MAX_TOKSZ];
-        sprintf(str_name, "str%d", str_label_count);
+        sprintf(str_name, "__str%d", str_label_count);
         n_str = symbol_table_string.n_strings;
 
         strcpy(symbol_table_string.string[n_str].value, s);
@@ -201,7 +200,10 @@ type_symbol_table_variables *sym_func_create_tsl(type_symbol_table_func_entry *f
     for (i = 0; i < func->n_params; i++) {
         void *val_init = alloc_default_value(func->params[i].type);
         int param_offset = 16 + 8 * (func->n_params - 1 - i);// Indica onde cada parametro vai ser encontrado na pilha durante a execucao
-        sym_declare(func->params[i].name, func->params[i].type, param_offset, val_init, new_tsl);
+        if (sym_declare(func->params[i].name, func->params[i].type, param_offset, val_init, new_tsl) == NULL) {
+            free(new_tsl);
+            return NULL;
+        }
     }
 
     // Metodo para ligar a nova TSL na lista

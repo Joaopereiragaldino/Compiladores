@@ -9,20 +9,21 @@ char output_file_name[MAX_CHAR];
 FILE *output_file;
 
 static void symbol_operand(char *id, char *out, size_t out_size) {
-    type_symbol_table_entry *sym = sym_find_scope(id, current_scope);
+    type_symbol_table_entry *sym = NULL;
 
-    if(current_scope != NULL && current_scope != &global_symbol_table_variables){
+    if (current_scope != NULL && current_scope != &global_symbol_table_variables) {
         sym = sym_find(id, current_scope);
+        if (sym != NULL) {
+            if (sym->addr >= 0)
+                snprintf(out, out_size, "[rbp + %d]", sym->addr);
+            else
+                snprintf(out, out_size, "[rbp - %d]", -sym->addr);
+            return;
+        }
     }
-    if (sym != NULL) {
-        if (sym->addr >= 0)
-            snprintf(out, out_size, "[rbp + %d]", sym->addr);
-        else
-            snprintf(out, out_size, "[rbp - %d]", -sym->addr);
-    } else {
-        // Sintatico verificou que o identificador existe
-        snprintf(out, out_size, "[rel %s]", id);
-    }
+
+    /* Sem simbolo local, o identificador validado pertence a TSG. */
+    snprintf(out, out_size, "[rel %s]", id);
 }
 
 /**
@@ -155,14 +156,14 @@ void gen_data_section(void) {
     
     fprintf(output_file, "section .data\n");
 
-    // emite strings de formato fixo
+    // emite strings de formato fixo usadas pelo gerador original
     fprintf(output_file, "fmtstr0  db  \"%%d\",0\n");
     fprintf(output_file, "fmtstr1  db  \"%%s\",0\n");
-    
+
     // processa cada simbolo da tabela e gera um ponteiro para cada variavel na memoria
     n = global_symbol_table_variables.n_variables;
     for (i = 0; i < n; i++) {
-       fprintf(output_file, "%s  ", global_symbol_table_variables.variable[i].name); 
+       fprintf(output_file, "%s  ", global_symbol_table_variables.variable[i].name);
        
        switch(global_symbol_table_variables.variable[i].type) { //Por enquanto gera endereco zero
            case INT:
@@ -175,7 +176,7 @@ void gen_data_section(void) {
                 fprintf(output_file, "db  0\n");
                break;
            case STRING:
-               fprintf(output_file, "db  \"                \" \n");
+               fprintf(output_file, "times %d db 0\n", MAX_CHAR);
                break;
            default:
                fprintf(output_file, "[ERRO] Tipo desconhecido.\n");       
@@ -183,9 +184,32 @@ void gen_data_section(void) {
        }
     }
 
-    n = symbol_table_string.n_strings;
-    for (i = 0; i < n; i++) {
-        fprintf(output_file, "%s  db  %s\n", symbol_table_string.string[i].name, symbol_table_string.string[i].value);
+}
+
+/* NASM quoted strings accept printable bytes directly. Control bytes and
+   quotes are emitted as numeric byte values so every source byte is preserved. */
+static void emit_nasm_string(const char *value) {
+    const unsigned char *p = (const unsigned char *)value;
+    fprintf(output_file, "db \"");
+    while (*p != '\0') {
+        if (*p >= 32 && *p <= 126 && *p != '"') {
+            fputc(*p, output_file);
+        } else {
+            fprintf(output_file, "\", %u, \"", (unsigned int)*p);
+        }
+        p++;
+    }
+    fprintf(output_file, "\", 0\n");
+}
+
+void gen_string_literals(void) {
+    int i;
+    if (symbol_table_string.n_strings == 0) return;
+
+    fprintf(output_file, "\nsection .data\n");
+    for (i = 0; i < symbol_table_string.n_strings; i++) {
+        fprintf(output_file, "%s: ", symbol_table_string.string[i].name);
+        emit_nasm_string(symbol_table_string.string[i].value);
     }
 }
 
@@ -373,11 +397,18 @@ void genAssignFloat(char *id, char *value) {
 
 void genAssignChar(char *id, char *value) {
     char operand[128]; symbol_operand(id, operand, sizeof(operand));
-    fprintf(output_file, "\tmov byte %s, '%c'\n", operand, value[0]);
+    fprintf(output_file, "\tmov byte %s, %u\n", operand, (unsigned int)(unsigned char)value[0]);
 }
 
-void genAssignString(char *id, char *value) {
-    fprintf(output_file, "\t; Atribuicao de string para %s: %s\n", id, value);
+void genAssignString(char *id, type_symbol_table_string_entry *value) {
+    char operand[128];
+    if (value == NULL) return;
+    symbol_operand(id, operand, sizeof(operand));
+    fprintf(output_file, "\t; Copia literal para string %s\n", id);
+    fprintf(output_file, "\tlea rdi, %s\n", operand);
+    fprintf(output_file, "\tlea rsi, [rel %s]\n", value->name);
+    fprintf(output_file, "\tmov ecx, %lu\n", (unsigned long)strlen(value->value) + 1);
+    fprintf(output_file, "\trep movsb\n");
 }
 
 /**
@@ -392,7 +423,7 @@ void gen_read(char *lexeme_of_id) {
     fprintf(output_file, "mov rsi, %s\n", lexeme_of_id);
     fprintf(output_file, "mov rax, 0\n");
     fprintf(output_file, "call scanf\n");*/
-    
+
     fprintf(output_file, "\n\t;le valor para %s\n", lexeme_of_id);
     fprintf(output_file, "\tmov edx,4\n");
     fprintf(output_file, "\tlea ecx,%s\n", operand);
@@ -406,17 +437,26 @@ void gen_read(char *lexeme_of_id) {
  * 
  * @param lexeme_of_id nome do identificador
  */
-void gen_write(char *lexeme_of_id) {
+void gen_write(char *lexeme_of_id, int type) {
     char operand[128]; symbol_operand(lexeme_of_id, operand, sizeof(operand));
-    /*fprintf(output_file, "mov rdi, fmtstr0\n");
-    fprintf(output_file, "mov rsi, [rel %s]\n", lexeme_of_id);
-    fprintf(output_file, "mov rax, 0\n");
-    fprintf(output_file, "call printf\n");*/
-
-    fprintf(output_file, "\n\t;escreve valor de %s\n", lexeme_of_id);
-    fprintf(output_file, "\tmov edx,4\n");
-    fprintf(output_file, "\tlea ecx,%s\n", operand);
-    fprintf(output_file, "\tmov ebx,1\n");
-    fprintf(output_file, "\tmov eax,4\n");
-    fprintf(output_file, "\tint 0x80\n");
+    fprintf(output_file, "\n\t; Escreve valor de %s\n", lexeme_of_id);
+    if (type != STRING) {
+        /* Preserva a geracao preexistente para os demais tipos. */
+        fprintf(output_file, "\tmov edx,4\n");
+        fprintf(output_file, "\tlea ecx,%s\n", operand);
+        fprintf(output_file, "\tmov ebx,1\n");
+        fprintf(output_file, "\tmov eax,4\n");
+        fprintf(output_file, "\tint 0x80\n");
+        return;
+    }
+    fprintf(output_file, "\tlea rsi, %s\n", operand);
+    fprintf(output_file, "\tmov edi, 1\n");
+    char loop_label[MAX_CHAR], done_label[MAX_CHAR];
+    gen_label_name(loop_label);
+    gen_label_name(done_label);
+    fprintf(output_file, "\tmov rdx, rsi\n");
+    gen_label(loop_label);
+    fprintf(output_file, "\tcmp byte [rdx], 0\n\tje %s\n\tinc rdx\n\tjmp %s\n", done_label, loop_label);
+    gen_label(done_label);
+    fprintf(output_file, "\tsub rdx, rsi\n\tmov eax, 1\n\tsyscall\n");
 }

@@ -19,6 +19,10 @@ static char current_function_return_label[MAX_TOKSZ];  // Nome de saida da funca
 static int last_expression_type = INT;  // Tipo atribuido a ultima expressao 
 static int check_main = false;  // Verifique se o token seguinte vai ser MAIN
 
+static int local_storage_size(int type) {
+    return type == STRING ? MAX_CHAR : 8;
+}
+
 /*
 * Funcao e chamada quando o nome da funcao ja foi consumido, entao o lookhead deve estar em '('
 * Ela verifica os argumentos e pede pro gerador escrever as instrucoes para fazer a chamada da funcao
@@ -162,7 +166,13 @@ int program(void) {
         return false;
     }
 
-    // Se main chegar ao fim sem executar return, devolve zero
+    if (current_function_return_count == 0) {
+        printf("[ERRO SEMANTICO] A funcao 'main' deve conter ao menos um comando return.\n");
+        erro_sintatico = true;
+        return false;
+    }
+
+    // O retorno explicito de main chega ao _start e vira o codigo de saida.
     fprintf(output_file, "\txor eax, eax\n");
     gen_function_end(current_function_return_label);
 
@@ -179,6 +189,9 @@ int program(void) {
                lookahead->lexema);
         erro_sintatico = true;
     }
+
+    if (!erro_sintatico)
+        gen_string_literals();
 
     return (ok1 == true) && (ok2 == true) && !erro_sintatico;
 }
@@ -219,6 +232,12 @@ void func_codes(void) {
             erro_sintatico = true;
             return;
         }
+
+        if (func_type != INT && func_type != CHAR) {
+            printf("[ERRO SEMANTICO] Funcao '%s' possui tipo de retorno nao suportado; use int ou char.\n", f_name);
+            erro_sintatico = true;
+            return;
+        }
         
         // O tipo da funcao no prototipo eh diferente do tipo da implementacao
         if(func->type != func_type){
@@ -234,6 +253,12 @@ void func_codes(void) {
         while (lookahead->tag != CLOSE_PAR && lookahead->tag != ENDTOKEN) {
             int p_type = lookahead->tag;
             if (p_type == INT || p_type == FLOAT || p_type == CHAR || p_type == STRING) {
+                if (p_type != INT && p_type != CHAR) {
+                    printf("[ERRO SEMANTICO] Parametro '%s' da funcao '%s' tem tipo nao suportado; use int ou char.\n",
+                           lookahead->lexema, f_name);
+                    erro_sintatico = true;
+                    return;
+                }
                 if (!match(p_type)) return;
 
                 char p_name[MAX_CHAR];
@@ -309,10 +334,16 @@ void func_codes(void) {
         }
         current_scope = func->tsl; // A variavel current_scope mostra qual o scope atual que estamos analisando
 
-        declarations(); // Processa declaracoes de variaveis locais (inseridas na TSL da funcao)
+        if (!declarations() || erro_sintatico) {
+            current_scope = &global_symbol_table_variables;
+            return;
+        }
         gen_label(func->label); // Declaracoes definem o tamanho do quadro local.
         gen_function_begin(current_scope->next_local_offset);
-        statements();   // Analisa e compila os comandos internos da funcao
+        if (!statements() || erro_sintatico) {
+            current_scope = &global_symbol_table_variables;
+            return;
+        }
 
         current_scope = &global_symbol_table_variables; // Restaura o escopo global
 
@@ -405,8 +436,12 @@ int declaration (void) {
 
                 void *value_initial = alloc_default_value(var_type);
                 type_symbol_table_entry *declared = sym_declare(var_name, var_type, 0, value_initial, current_scope);
-                if (current_scope != &global_symbol_table_variables && declared != NULL) {
-                    current_scope->next_local_offset += 8;
+                if (declared == NULL) {
+                    erro_sintatico = true;
+                    return false;
+                }
+                if (current_scope != &global_symbol_table_variables) {
+                    current_scope->next_local_offset += local_storage_size(var_type);
                     declared->addr = -current_scope->next_local_offset;
                 }
 
@@ -425,6 +460,11 @@ int declaration (void) {
                     erro_sintatico = true;
                     return false;
                 }
+                if (var_type != INT && var_type != CHAR) {
+                    printf("[ERRO SEMANTICO] Funcao '%s' possui tipo de retorno nao suportado; use int ou char.\n", var_name);
+                    erro_sintatico = true;
+                    return false;
+                }
                 else {
                     if (!match(OPEN_PAR)) return false;
                     // Constroi a lista de parametros na TSF (nao insere na TSG; TSL sera criada na chamada/processamento)
@@ -436,6 +476,12 @@ int declaration (void) {
                     while (lookahead->tag != CLOSE_PAR && lookahead->tag != ENDTOKEN) {
                         p_type = lookahead->tag;
                         if (p_type == INT || p_type == FLOAT || p_type == CHAR || p_type == STRING) {
+                            if (p_type != INT && p_type != CHAR) {
+                                printf("[ERRO SEMANTICO] Parametro '%s' da funcao '%s' tem tipo nao suportado; use int ou char.\n",
+                                       lookahead->lexema, var_name);
+                                erro_sintatico = true;
+                                return false;
+                            }
                             if (n_params >= MAX_PARAMS) {
                                 printf("[ERRO] Quantidade de parametros excede o limite maximo (%d) na declaracao da funcao '%s'.\n", MAX_PARAMS, var_name);
                                 erro_sintatico = true;
@@ -568,7 +614,7 @@ int statement (void) {
         if(ok1 && ok2){
             search_symbol = sym_find_scope(lexeme_of_id, current_scope);
             if(search_symbol != NULL){
-                gen_write(lexeme_of_id);
+                gen_write(lexeme_of_id, search_symbol->type);
                 return true;
             } else {
                 printf("[ERRO] Escrita de variável não declarada: '%s'\n", lexeme_of_id); erro_sintatico = true;
@@ -637,8 +683,15 @@ int statement (void) {
                     erro_sintatico = true;
                     return false;
                 }
+                type_symbol_table_string_entry *literal = sym_string_find(lookahead->lexema);
+                if (literal == NULL)
+                    literal = sym_string_declare(lookahead->lexema);
+                if (literal == NULL) {
+                    erro_sintatico = true;
+                    return false;
+                }
                 strcpy((char*)search_symbol->ptr_value, lookahead->lexema);
-                genAssignString(id_name, lookahead->lexema);
+                genAssignString(id_name, literal);
                 if (!match(STRING_VAL)) return false;
             }
             else if (tipo == CHAR) {
@@ -646,12 +699,14 @@ int statement (void) {
                     *((char*)search_symbol->ptr_value) = lookahead->lexema[0];
                     genAssignChar(id_name, lookahead->lexema);
                     if (!match(CHAR_VAL)) return false;
-                } else if (E() && last_expression_type == CHAR) {
-                    gen_assign_var(id_name);
                 } else {
-                    printf("[ERRO] Valor incompativel com a variavel char '%s'.\n", id_name);
-                    erro_sintatico = true;
-                    return false;
+                    if (!E()) return false;
+                    if (last_expression_type != CHAR) {
+                        printf("[ERRO SEMANTICO] Tipo do resultado incompativel com a variavel char '%s'.\n", id_name);
+                        erro_sintatico = true;
+                        return false;
+                    }
+                    gen_assign_var(id_name);
                 }
             }
             else if (tipo == FLOAT) {
@@ -678,13 +733,15 @@ int statement (void) {
                     *((int*)search_symbol->ptr_value) = atoi(lookahead->lexema);
                     genAssignInt(id_name, lookahead->lexema);
                     if (!match(NUM_INT)) return false;
-                } else if (E() && last_expression_type == INT) {
+                } else {
+                    if (!E()) return false;
+                    if (last_expression_type != INT) {
+                        printf("[ERRO SEMANTICO] Tipo do resultado incompativel com a variavel int '%s'.\n", id_name);
+                        erro_sintatico = true;
+                        return false;
+                    }
                     // Expressao aritmetica: o resultado esta no topo da pilha
                     gen_assign_var(id_name);
-                } else {
-                    printf("[ERRO] Expressao invalida para a variavel '%s'.\n", id_name);
-                    erro_sintatico = true;
-                    return false;
                 }
             }
             return match(SEMICOLON);
