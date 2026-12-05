@@ -1,29 +1,40 @@
 #include "synt.h"
 
+/*
+O sintático recebe os tokens e verifica se eles formam declarações, comandos e expressões válidas.
+*/
+
 // Variaveis globais
 type_token *lookahead;
 int erro_sintatico = false; // vira true em qualquer erro, para main nao imprimir 'sucesso'
-extern type_symbol_table_variables global_symbol_table_variables;
-extern type_symbol_table_string symbol_table_string;
-extern type_symbol_table_func symbol_table_func;
-extern char output_file_name[MAX_CHAR];
+extern type_symbol_table_variables global_symbol_table_variables; // Tabela de simbolos global -> 
+extern type_symbol_table_string symbol_table_string; // Tabela de simbolos de string
+extern type_symbol_table_func symbol_table_func; // Tabela de simbolos de funcoes
+extern char output_file_name[MAX_CHAR]; 
 extern FILE *output_file;
-static int current_function_return_type = 0;
-static int current_function_return_count = 0;
-static char current_function_return_label[MAX_TOKSZ];
-static int last_expression_type = INT;
+// Essas variaveis ajudam a controlar a compilacao, nao existe um copia para cada chamada recursiva do programa gerado
+static int current_function_return_type = 0;    // Tipo que a funcao em analise deve retornar
+static int current_function_return_count = 0;   // Quantos comandos 'return' foram reconhecidos no corpo
+static char current_function_return_label[MAX_TOKSZ];  // Nome de saida da funcao no assembly
+static int last_expression_type = INT;  // Tipo atribuido a ultima expressao 
+static int check_main = false;  // Verifique se o token seguinte vai ser MAIN
 
+/*
+* Funcao e chamada quando o nome da funcao ja foi consumido, entao o lookhead deve estar em '('
+* Ela verifica os argumentos e pede pro gerador escrever as instrucoes para fazer a chamada da funcao
+*/ 
 static int parse_function_call(type_symbol_table_func_entry *func) {
-    int argc = 0, valid = true;
+    int argc = 0;       // Conta a quantidade de argumentos 
+    int valid = true;   // Flag para saber se a funcao passou pelas verificacoes dessa funcao
     if (func == NULL || !match(OPEN_PAR)) return false;
     while (lookahead->tag != CLOSE_PAR && lookahead->tag != ENDTOKEN) {
-        int expected_type;
+        int expected_type;  // Armazena o tipo esperado 
         if (argc >= func->n_params) {
             printf("[ERRO SEMANTICO] Argumentos demais na chamada de '%s'.\n", func->name);
             erro_sintatico = true;
             return false;
         }
-        expected_type = func->params[argc].type;
+        expected_type = func->params[argc].type;    // Qual tipo deve ser recebido
         if (expected_type != INT && expected_type != CHAR) {
             printf("[ERRO SEMANTICO] Chamadas com parametros float/string nao sao suportadas nesta implementacao.\n");
             erro_sintatico = true;
@@ -69,18 +80,44 @@ int match(int token_tag) {
 /**
  * @brief Regra de derivacao inicial que coordena a geracao do arquivo .asm
  */
-int program (void) {
-    int ok1, ok2;
-    gen_preambule();
-    ok1 = declarations();
-    gen_data_section();
-    gen_preambule_code();
+int program(void) {
+    int fechamento;
+    int ok1, ok2;           // ok1 -> Armazena o retorno de declarations() e ok2 -> Armazena o retorno de statements()
+    type_symbol_table_func_entry *func_main;
+
+    check_main = false;
+
+    gen_preambule();        // Escreve o cabeçalho do arquivo assembly
+    ok1 = declarations();   // Analisa as declarações iniciais
+
+    if (!ok1 || erro_sintatico) {
+        return false;
+    }
+
+    // declaration() ja leu o int e deixou o token MAIN em lookahead.
+    if (!check_main || lookahead->tag != MAIN) {
+        printf("[ERRO] Esperada a funcao principal int main().\n");
+        erro_sintatico = true;
+        return false;
+    }
+
+    if (!match(MAIN)) return false;
+    if (!match(OPEN_PAR)) return false;
+    if (!match(CLOSE_PAR)) return false;
+
+    gen_data_section();     // Gera a secao de dados usando as variaveis globais ja declaradas
+    gen_preambule_code();   // Inicia a secao de instrucoes -> .text
+    // Encerra a execucao do programa principal antes das funcoes
+    // gen_preambule_code() ja emite esse encerramento depois do call de main.
 
     // Delimita a funcao principal com begin e end
+    // Tambem aceita { e }
     if (lookahead->tag == BEGIN) {
+        fechamento = END;
         if (!match(BEGIN)) return false;
-    } 
-    else if(lookahead->tag == OPEN_BRACE){
+    }
+    else if (lookahead->tag == OPEN_BRACE) {
+        fechamento = CLOSE_BRACE;
         if (!match(OPEN_BRACE)) return false;
     }
     else {
@@ -89,60 +126,103 @@ int program (void) {
         return false;
     }
 
-    ok2 = statements();
-
-    if (lookahead->tag == END) {
-        if (!match(END)) return false;
-    } 
-    else if(lookahead->tag == CLOSE_BRACE){
-        if (!match(CLOSE_BRACE)) return false;
-    }
-    else {
-        printf("[ERRO] Esperado 'end' ou '}' para encerrar o bloco principal.\n");
+    // Cadastra main como uma funcao INT sem parametros
+    func_main = sym_func_declare("main", INT, NULL, 0);
+    if (func_main == NULL || sym_func_create_tsl(func_main) == NULL) {
         erro_sintatico = true;
         return false;
     }
 
-    gen_epilog_code(); // Encerra a execucao do programa principal antes das funcoes
+    current_scope = func_main->tsl;
+    current_function_return_type = INT;
+    current_function_return_count = 0;
+    strcpy(current_function_return_label, "return_func_main");
+
+    // As declaracoes locais definem o espaco que main precisa na pilha
+    ok1 = declarations();
+    ok2 = false;
+
+    if (ok1 && !erro_sintatico) {
+        gen_label(func_main->label);
+        gen_function_begin(current_scope->next_local_offset);
+
+        ok2 = statements(); // Essa chamada analisa o bloco principal
+    }
+
+    current_scope = &global_symbol_table_variables;
+    current_function_return_type = 0;
+
+    // Vai interromper o processamento quando já existe um erro registrado,
+    // evitando que um erro de atribuição seja confundido com o erro de que faltou end
+    if (!ok1 || !ok2 || erro_sintatico) {
+        return false;
+    }
+
+    if (!match(fechamento)) {
+        return false;
+    }
+
+    // Se main chegar ao fim sem executar return, devolve zero
+    fprintf(output_file, "\txor eax, eax\n");
+    gen_function_end(current_function_return_label);
+
+    func_main->implemented = 1;
+    func_main->called = 1;  // O ponto de entrada _start chama main
+
     // So analisa funcoes se o bloco principal foi encerrado corretamente
     if (!erro_sintatico) {
         func_codes();      // Compila o codigo das funcoes prototipadas
     }
 
-    if (lookahead->tag != ENDTOKEN) {
-        printf("[ERRO] Encontrado codigo ou texto inesperado no fim do arquivo: '%s'\n", lookahead->lexema);
+    if (!erro_sintatico && lookahead->tag != ENDTOKEN) {
+        printf("[ERRO] Encontrado codigo ou texto inesperado no fim do arquivo: '%s'\n",
+               lookahead->lexema);
         erro_sintatico = true;
     }
-    
+
     return (ok1 == true) && (ok2 == true) && !erro_sintatico;
 }
 
 /**
  * @brief Regra de derivacao que implementa as funcoes prototipadas (Func_code)
+ * Variaveis -> func_type = Guarda o tipo de retorno escrito na implementacao
+ *              f_name = Guarda o nome da funcao
+ *              func = Aponta para o cadastro da funcao na tabela de funcoes 
+ *              cont_params = Conta os parametros ja analisados
+ *              p_type = Guarda o tipo do parametro atual
+ *              p_name = Guarda o nome do parametro atual
+ * Analisa a implementação da funcao
  */
 void func_codes(void) {
+    // Usamos um while porque pode exister varias funcoes para implementar, cada passagem pelo laco e uma tentativa de analisar uma implementacao
     while (lookahead->tag == INT || lookahead->tag == FLOAT || lookahead->tag == CHAR || lookahead->tag == STRING) {
-        int var_type = lookahead->tag;
-        if(!match(lookahead->tag)) return; // Consome o tipo
+        int func_type = lookahead->tag;
+        if(!match(lookahead->tag)) return; // Consome o tipo da funcao e passa o lookhead para o nome da funcao
         
         char f_name[MAX_CHAR];
         strcpy(f_name, lookahead->lexema);
-        if(!match(ID)) return; // Consome o nome da funcao
+        if(!match(ID)) return; // Consome o nome da funcao e passa o lookhead para o proximo item -> Esperado (
         
         // Verifica se a funcao foi prototipada
-        type_symbol_table_func_entry *func = sym_func_find(f_name);
+        type_symbol_table_func_entry *func = sym_func_find(f_name); // func nao vai ser uma nova funcao e nem um novo cadastro de funcao. 
+        //Ele vai guardaro endereço do cadastro que já existe
+
+        // A funcao nao foi prototipada
         if (func == NULL) {
             printf("[ERRO SEMANTICO] A funcao '%s' esta sendo implementada, mas nao foi declarada/prototipada.\n", f_name);
             erro_sintatico = true;
             return;
         }
+        // A funcao ja foi implementada anteriormente
         if(func->implemented){
             printf("[ERRO SEMANTICO] A funcao '%s' ja foi implementada anteriormente.\n", f_name);
             erro_sintatico = true;
             return;
         }
-        if(func->type != var_type){
-            printf("[ERRO] A tipo da funcao prototipada é diferente do tipo que foi implementada\n");
+        
+        // O tipo da funcao no prototipo eh diferente do tipo da implementacao
+        if(func->type != func_type){
+            printf("[ERRO] O tipo da funcao prototipada é diferente do tipo que foi implementada\n");
             erro_sintatico = true;
             return;
         }
@@ -161,22 +241,19 @@ void func_codes(void) {
                 if (!match(ID)) return;
 
                 if (cont_params >= func->n_params) {
-                    printf("[ERRO SEMANTICO] A implementacao da funcao '%s' possui mais parametros do que o prototipo (esperado: %d).\n",
-                           f_name, func->n_params);
+                    printf("[ERRO SEMANTICO] A implementacao da funcao '%s' possui mais parametros do que o prototipo (esperado: %d).\n", f_name, func->n_params);
                     erro_sintatico = true;
                     return;
                 }
 
                 if (func->params[cont_params].type != p_type) {
-                    printf("[ERRO SEMANTICO] Tipo do parametro %d ('%s') incompativel com o prototipo na funcao '%s'.\n",
-                           cont_params + 1, p_name, f_name);
+                    printf("[ERRO SEMANTICO] Tipo do parametro %d ('%s') incompativel com o prototipo na funcao '%s'.\n", cont_params + 1, p_name, f_name);
                     erro_sintatico = true;
                     return;
                 }
 
                 if (strcmp(func->params[cont_params].name, p_name) != 0) {
-                    printf("[ERRO SEMANTICO] Nome do parametro %d ('%s') difere do nome no prototipo ('%s') na funcao '%s'.\n",
-                           cont_params + 1, p_name, func->params[cont_params].name, f_name);
+                    printf("[ERRO SEMANTICO] Nome do parametro %d ('%s') difere do nome no prototipo ('%s') na funcao '%s'.\n", cont_params + 1, p_name, func->params[cont_params].name, f_name);
                     erro_sintatico = true;
                     return;
                 }
@@ -210,7 +287,7 @@ void func_codes(void) {
         }
 
         snprintf(current_function_return_label, sizeof(current_function_return_label), "return_func_%s", f_name);
-        current_function_return_type = var_type;
+        current_function_return_type = func_type;
         current_function_return_count = 0;
 
         if (lookahead->tag == BEGIN) {
@@ -230,7 +307,7 @@ void func_codes(void) {
                 return;
             }
         }
-        current_scope = func->tsl;
+        current_scope = func->tsl; // A variavel current_scope mostra qual o scope atual que estamos analisando
 
         declarations(); // Processa declaracoes de variaveis locais (inseridas na TSL da funcao)
         gen_label(func->label); // Declaracoes definem o tamanho do quadro local.
@@ -252,14 +329,15 @@ void func_codes(void) {
         if (current_function_return_count == 0) {
             printf("[ERRO SEMANTICO] A funcao '%s' deve conter ao menos um comando return.\n", f_name);
             erro_sintatico = true;
+            return;
         }
+        fprintf(output_file, "\txor eax, eax\n");
         gen_function_end(current_function_return_label);
         func->implemented = 1;
     }
     // Verifica se alguma funcao chamada nao foi implementada
-    int i;
-    for (i = 0; i < symbol_table_func.n_funcs; i++) {
-        if (symbol_table_func.funcs[i].called && !symbol_table_func.funcs[i].implemented) {
+    for (int i = 0; i < symbol_table_func.n_funcs; i++) {
+        if (!symbol_table_func.funcs[i].implemented) {
             printf("[ERRO SEMANTICO] Funcao '%s' foi chamada, mas nao foi implementada.\n", symbol_table_func.funcs[i].name);
             erro_sintatico = true;
         }
@@ -294,7 +372,17 @@ int declaration (void) {
     var_type = lookahead->tag;
     if ( var_type == INT || var_type == FLOAT || var_type == CHAR || var_type == STRING ) { 
         match(var_type);
-        
+
+        if (lookahead->tag == MAIN && current_scope == &global_symbol_table_variables) {
+            if (var_type != INT) {
+                printf("[ERRO] A funcao main deve ter tipo int.\n");
+                erro_sintatico = true;
+                return false;
+            }
+            check_main = true;
+            return false;
+        }
+
         if (lookahead->tag == ID) {
             strcpy(var_name, lookahead->lexema);
             // Verifica duplicidade APENAS no escopo atual (permite shadowing entre TSL e TSG)
@@ -497,7 +585,16 @@ int statement (void) {
             erro_sintatico = true;
             return false;
         }
-        if (!match(RETURN) || !E()) return false;
+        if (!match(RETURN)){
+            return false;
+        }
+        if (!E()){
+            if(!erro_sintatico){
+                printf("[ERRO] Esperada expressão depois de return.\n");
+            }
+            erro_sintatico = true;
+            return false;
+        }
         if (last_expression_type != current_function_return_type) {
             printf("[ERRO SEMANTICO] Tipo do valor retornado incompativel com o tipo declarado da funcao.\n");
             erro_sintatico = true;
@@ -515,6 +612,12 @@ int statement (void) {
 
         if(lookahead->tag == ASSIGN){
             match(ASSIGN);
+
+            if(lookahead->tag == ERROR){
+                printf("[ERRO LEXICO] %s\n", lookahead->lexema);
+                erro_sintatico = true;
+                return false;
+            }
             search_symbol = sym_find_scope(id_name, current_scope);
 
             if (search_symbol == NULL) {

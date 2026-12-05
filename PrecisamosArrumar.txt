@@ -1,0 +1,3 @@
+Precisamos fazer com que qualquer função execute obrigatoriamente um return, atualmente não está implementado isso.
+Adicionarmos um caminho para produzir, devolver e atribuir valores FLOAT e STRING, e tentar utilizar a tabela de simbolos da string para isso.
+Resolver o problema da função prototipada e nunca implementada e a atribuição com tipo compatível.

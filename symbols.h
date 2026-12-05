@@ -25,19 +25,21 @@
 
 // Entrada da tabela de simbolos de variaveis
 struct st_symbol_table_entry {
-    int type;
-    char name[MAX_TOKSZ];
-    int addr;
-    void *ptr_value;
+    int type;               // Tipo declarado
+    char name[MAX_TOKSZ];   // Nome 
+    int addr;               // Usado para acessar parmetros e variaveis globais
+    void *ptr_value;        // Usado para guardar o valor (INT, FLOAT, STRING, CHAR)
+    // ptr_value aponta para memória do próprio compilador. 
+    // O addr descreve onde o programa gerado deve acessar um valor, em relação à base de sua chamada.
 };
 typedef struct st_symbol_table_entry type_symbol_table_entry;
 
 // Tabela de simbolos de variaveis
 struct st_symbol_table_variables {
-    type_symbol_table_entry variable[MAX_SYMBOLS];
-    int n_variables;
-    struct st_symbol_table_variables *next;
-    int next_local_offset;
+    type_symbol_table_entry variable[MAX_SYMBOLS];  // Vetor que armazena as a variveis da tabela de simbolo 
+    int n_variables;                                // Quantidade de variaveis que existe 
+    struct st_symbol_table_variables *next;         // Ponteiro usado para interligar as TSs
+    int next_local_offset;                          // Quantidade de espaço que foi reservado para variaveis locais
 };
 typedef struct st_symbol_table_variables type_symbol_table_variables;
 

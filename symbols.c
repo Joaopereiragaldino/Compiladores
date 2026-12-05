@@ -7,14 +7,14 @@
 //int stack_pos = 0;
 
 //Variaveis globais
-type_symbol_table_variables global_symbol_table_variables;
-type_symbol_table_variables *current_scope = &global_symbol_table_variables;
-type_symbol_table_string symbol_table_string;
-type_symbol_table_func symbol_table_func;
+type_symbol_table_variables global_symbol_table_variables;                      // Representa a TSG -> Tabela de simbolo global
+type_symbol_table_variables *current_scope = &global_symbol_table_variables;    // Ponteiro para a tabela que esta sendo analisada atualmente
+type_symbol_table_string symbol_table_string;                                   // Cadastro para constantes
+type_symbol_table_func symbol_table_func;                                       // Cadastro para funcoes
  
 
 /**
- * @brief Busca pelo simbolo na tabela de variaveis
+ * @brief Busca pelo simbolo/variavel na tabela de variaveis
  * 
  * @param char*
  * @param type_symbol_table_variables*
@@ -32,14 +32,14 @@ type_symbol_table_entry *sym_find(char *s, type_symbol_table_variables *stv) {
 }
 
 /**
- * @brief Insere um novo simbolo na tabela de variaveis
+ * @brief Insere um novo simbolo/variavel na tabela de variaveis
  * 
  * @param name 
  * @param type 
  * @param addr 
  * @return type_symbol* 
  */
- type_symbol_table_entry *sym_declare(char *name, int type, int addr, void *ptr_value,type_symbol_table_variables *stv) {
+ type_symbol_table_entry *sym_declare(char *name, int type, int addr, void *ptr_value, type_symbol_table_variables *stv) {
 	if (stv->n_variables < MAX_SYMBOLS) { //Verifica se eh possivel declarar mais variavel
 		int n_var;
         n_var = stv->n_variables;
@@ -120,7 +120,7 @@ type_symbol_table_func_entry *sym_func_find(char *f_name){
 
 
 /**
- * @brief Insere um novo simbolo na tabela de funcoes.
+ * @brief Insere um novo prototipo na tabela de funcoes.
  * 
  * @param name nome da funcao
  * @param type tipo da funcao
@@ -172,9 +172,10 @@ void *alloc_default_value(int type) {
     return val;
 }
 
-/**
- * @brief Aloca uma nova TSL para a funcao, inicializa os parametros nela
- *        e a insere a esquerda (topo da lista encadeada, apontando para a TSG na base).
+/*
+ * @brief uma TSL por funcao e registra seus parametros.
+ * Insere a nova tabela no inicio da lista acessada por TSG.next.
+ * O next da nova TSL aponta para a TSL anteriormente mais recente.
  */
 type_symbol_table_variables *sym_func_create_tsl(type_symbol_table_func_entry *func) {
     if (func == NULL) {
@@ -198,10 +199,11 @@ type_symbol_table_variables *sym_func_create_tsl(type_symbol_table_func_entry *f
     int i;
     for (i = 0; i < func->n_params; i++) {
         void *val_init = alloc_default_value(func->params[i].type);
-        int param_offset = 16 + 8 * (func->n_params - 1 - i);
+        int param_offset = 16 + 8 * (func->n_params - 1 - i);// Indica onde cada parametro vai ser encontrado na pilha durante a execucao
         sym_declare(func->params[i].name, func->params[i].type, param_offset, val_init, new_tsl);
     }
 
+    // Metodo para ligar a nova TSL na lista
     new_tsl->next = global_symbol_table_variables.next;
     global_symbol_table_variables.next = new_tsl;
     func->tsl = new_tsl;
@@ -211,7 +213,7 @@ type_symbol_table_variables *sym_func_create_tsl(type_symbol_table_func_entry *f
 
 /*
  * @brief Primeiro procura a variavel na tabela local da funcao atual.
- * Se nao encontrar, ou se estiver no bloco principal, procura na tabela global.
+ * Se nao encontrar, procura na tabela global.
  * Retorna NULL se a variavel nao estiver em nenhuma dessas tabelas.
  */
 type_symbol_table_entry *sym_find_scope(char *s, type_symbol_table_variables *lc_stv) {

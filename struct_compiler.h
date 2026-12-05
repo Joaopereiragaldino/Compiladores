@@ -44,6 +44,7 @@
 #define BEGIN 268
 #define END 269
 #define RETURN 276
+#define MAIN 277
 
 //Operadores 
 #define EQUAL 270 // ==

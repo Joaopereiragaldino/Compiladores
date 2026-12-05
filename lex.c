@@ -2,7 +2,6 @@
 #include "lex.h"
 
 // Variaveis globais
-int pos;
 FILE *input_file;
 //Definicao e inicializacao de estrutura
 type_token key_words[] = {
@@ -19,6 +18,7 @@ type_token key_words[] = {
     {BEGIN, "begin", NULL},
     {END, "end", NULL},
     {RETURN, "return", NULL},
+    {MAIN, "main", NULL},
     {EQUAL, "==", NULL},
     {NE, "!=", NULL},
     {GE, ">=", NULL},
@@ -46,11 +46,11 @@ void initLex(char input_file_name[]) {
  * @return type_token* 
  */
 type_token *getToken() {
-    char buffer[MAX_CHAR];
-    int pos_buffer;
-    type_token *token;
-    type_token *key_found;
-    char ch;
+    char buffer[MAX_CHAR]; // Guarda o texto que esta sendo reconhecido
+    int pos_buffer;        // Indica onde escrever o proximo caractere em buffer
+    type_token *token;     // Aponta para estrutura que vai ser devolvida
+    type_token *key_found; // Guarda o resultado da busca por uma palavra reservada
+    char ch;               // Guarda o caractere lido
     
     pos_buffer = 0;
     token = (type_token*) malloc(sizeof(type_token));
@@ -76,6 +76,7 @@ type_token *getToken() {
             buffer[pos_buffer++] = ch;
             ch = fgetc(input_file);
         }
+        // Quando é lido um caractere que nao pertence ao numero, o msm vai ser devolvido
         ungetc(ch, input_file);
         buffer[pos_buffer] = '\0';
         if(num_float == 1){
@@ -254,11 +255,13 @@ type_token *getToken() {
         }
         token->ptr_value = NULL;
     }
+    // Verifica CLOSE_BRACE ( } )
     else if (ch == '}') {
         token->tag = CLOSE_BRACE;
         strcpy(token->lexema, "}");
         token->ptr_value = NULL;
     }
+    // Verifica OPEN_BRACE ( { )
     else if (ch == '{') {
         token->tag = OPEN_BRACE;
         strcpy(token->lexema, "{");
@@ -290,6 +293,7 @@ type_token *getToken() {
         }
         token->ptr_value = NULL;
     }
+    // Verifica COMMA ( , )
     else if (ch == COMMA){
         token->tag = COMMA;
         strcpy(token->lexema, ",");
@@ -330,13 +334,12 @@ type_token *keyWordFind(char *word) {
 
 /**
  * @brief Espia o proximo caractere util (ignora espacos) sem consumi-lo.
- *        Nao usa ftell/fseek (comportamento indefinido apos ungetc em modo texto).
  *        Le caracteres descartando espacos e devolve todos com ungetc.
  */
 int peekChar(void) {
-    int buf[64]; // buffer para chars lidos (limite seguro)
-    int n = 0;
-    int c;
+    int buf[64]; // buffer para guardar os caracteres temporariamente removidos do arquivo
+    int n = 0;   // Conta quantos carateres foram retirados
+    int c;       // Guarda o caractere retirado
 
     // Le chars ate encontrar um nao-espaco
     while (1) {

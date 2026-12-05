@@ -10,12 +10,17 @@ FILE *output_file;
 
 static void symbol_operand(char *id, char *out, size_t out_size) {
     type_symbol_table_entry *sym = sym_find_scope(id, current_scope);
-    if (sym != NULL && current_scope != &global_symbol_table_variables) {
+
+    if(current_scope != NULL && current_scope != &global_symbol_table_variables){
+        sym = sym_find(id, current_scope);
+    }
+    if (sym != NULL) {
         if (sym->addr >= 0)
             snprintf(out, out_size, "[rbp + %d]", sym->addr);
         else
             snprintf(out, out_size, "[rbp - %d]", -sym->addr);
     } else {
+        // Sintatico verificou que o identificador existe
         snprintf(out, out_size, "[rel %s]", id);
     }
 }
@@ -189,10 +194,12 @@ void gen_data_section(void) {
  * 
  */
 void gen_preambule_code(void) {
-    fprintf(output_file, "\n\tsection .text\n");
-    fprintf(output_file, "\tglobal main,_start\n");
-    fprintf(output_file, "main:\n");
+    fprintf(output_file, "\nsection .text\n");
+    fprintf(output_file, "global _start\n");
     fprintf(output_file, "_start:\n");
+    fprintf(output_file, "\tcall label_func_main\n");
+
+    gen_epilog_code();
 }
 
 /**
@@ -200,11 +207,10 @@ void gen_preambule_code(void) {
  * 
  */
 void gen_epilog_code(void) {
-    //fprintf(output_file, "\nret\n");
-    fprintf(output_file, "\n\t;encerra programa\n");
-    fprintf(output_file, "\tmov ebx,0\n");
-    fprintf(output_file, "\tmov eax,1\n");
-    fprintf(output_file, "\tint 0x80\n");
+    /* Linux x86-64: o retorno de main vira o codigo de saida. */
+    fprintf(output_file, "\tmov rdi, rax\n");
+    fprintf(output_file, "\tmov eax, 60\n");
+    fprintf(output_file, "\tsyscall\n");
 }
 
 

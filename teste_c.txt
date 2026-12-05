@@ -11,7 +11,7 @@ int funcao();
     i = 0;
     f = 1.5;
     c = 'A';
-    s = "Teste Compilador1111111111111111111111ola";
+    s = "Teste Compilador";
     g = 10;
 
     read i;
@@ -25,7 +25,6 @@ int funcao();
     while (i > 0) begin
         i = i - 1;
     end
-
 }
 
 int calculo(int i, int g){
