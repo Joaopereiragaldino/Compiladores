@@ -184,7 +184,9 @@ type_symbol_table_variables *sym_func_create_tsl(type_symbol_table_func_entry *f
 
     /* A funcao possui uma TSL de metadados; cada invocacao recebe um novo
        quadro de pilha, portanto recursao nao reutiliza valores locais. */
-    if (func->tsl != NULL) return func->tsl;
+    if (func->tsl != NULL) {
+        return func->tsl;
+    }
 
     type_symbol_table_variables *new_tsl = (type_symbol_table_variables *) malloc(sizeof(type_symbol_table_variables));
     if (new_tsl == NULL) {
@@ -193,7 +195,6 @@ type_symbol_table_variables *sym_func_create_tsl(type_symbol_table_func_entry *f
     }
 
     initSymbolTableVariables(new_tsl);
-    new_tsl->next_local_offset = 0;
 
     // Registra e inicializa os parametros na nova TSL (tratados como variaveis locais)
     int i;
@@ -226,11 +227,11 @@ type_symbol_table_entry *sym_find_scope(char *s, type_symbol_table_variables *lc
         }
     }
 
-    return sym_find(s, &global_symbol_table_variables);
+    return sym_find(s, &global_symbol_table_variables); //Sym_find vai retornar null se não encontrar
 }
 
 /**
- * @brief Inicializa tabela de simbolos de variaveis globais
+ * @brief Inicializa tabela de simbolos de variaveis
  * 
  * @param stv 
  */

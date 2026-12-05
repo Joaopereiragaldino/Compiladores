@@ -395,6 +395,7 @@ int declaration (void) {
             }
             ok1 = match(ID);
 
+            //Verifica se, caso seja uma variável global, uma função com o mesmo nome existe
             if (lookahead->tag == SEMICOLON) {
                 if (current_scope == &global_symbol_table_variables && sym_func_find(var_name) != NULL) {
                     printf("[ERRO] Identificador '%s' ja declarado como funcao.\n", var_name);
@@ -1124,18 +1125,15 @@ int main(int argc, char *argv[]) {
 
     sucess = program(); // Chamada da derivacao/funcao inicial da gramatica
 
-    if (sucess == true && !erro_sintatico)
-        printf("Compilacao realizada com sucesso!\n");
-    else
-        printf("[ERRO] Falha na compilacao!\n");
-    
     printf("\n\n***Impressao da tabela de simbolos***\n");
     printSTVariables(&global_symbol_table_variables);
     printSTFunc();
     fclose(output_file);
-    if (sucess == true && !erro_sintatico){
+    if (sucess == true && !erro_sintatico) {
+        printf("Compilacao realizada com sucesso!\n");
         return 0;
     } else {
+        printf("[ERRO] Falha na compilacao!\n");
         return 1;
     }
 }

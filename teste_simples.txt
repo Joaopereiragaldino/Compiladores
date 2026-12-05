@@ -26,8 +26,8 @@ begin
         i = i - 1;
     end
 
-    calculo(x, y);
-    mostrar(valor);
+    calculo(i, global);
+    mostrar(i);
 end
 
 int calculo(int x, int y) {
