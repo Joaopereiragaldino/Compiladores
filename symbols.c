@@ -36,15 +36,14 @@ type_symbol_table_entry *sym_find(char *s, type_symbol_table_variables *stv) {
  * 
  * @param name 
  * @param type 
- * @param addr 
  * @return type_symbol* 
  */
- type_symbol_table_entry *sym_declare(char *name, int type, int addr, void *ptr_value, type_symbol_table_variables *stv) {
+ type_symbol_table_entry *sym_declare(char *name, int type, void *ptr_value, type_symbol_table_variables *stv) {
 	if (stv->n_variables < MAX_SYMBOLS) { //Verifica se eh possivel declarar mais variavel
 		int n_var;
         n_var = stv->n_variables;
         stv->variable[n_var].type = type;
-        stv->variable[n_var].addr = addr;
+        stv->variable[n_var].slot = stv == &global_symbol_table_variables ? -1 : stv->next_slot++;
         stv->variable[n_var].ptr_value = ptr_value;
         strcpy(stv->variable[n_var].name, name);
         stv->n_variables++;
@@ -194,13 +193,13 @@ type_symbol_table_variables *sym_func_create_tsl(type_symbol_table_func_entry *f
     }
 
     initSymbolTableVariables(new_tsl);
+    strcpy(new_tsl->activation_name, func->name);
 
     // Registra e inicializa os parametros na nova TSL (tratados como variaveis locais)
     int i;
     for (i = 0; i < func->n_params; i++) {
         void *val_init = alloc_default_value(func->params[i].type);
-        int param_offset = 16 + 8 * (func->n_params - 1 - i);// Indica onde cada parametro vai ser encontrado na pilha durante a execucao
-        if (sym_declare(func->params[i].name, func->params[i].type, param_offset, val_init, new_tsl) == NULL) {
+        if (sym_declare(func->params[i].name, func->params[i].type, val_init, new_tsl) == NULL) {
             free(new_tsl);
             return NULL;
         }
@@ -243,11 +242,12 @@ void initSymbolTableVariables(type_symbol_table_variables *stv) {
     for (i = 0; i < MAX_SYMBOLS; i++) {
         strcpy(stv->variable[i].name, "");
         stv->variable[i].type = -1;
-        stv->variable[i].addr = 0;
+        stv->variable[i].slot = -1;
         stv->variable[i].ptr_value = NULL;
     }
     stv->next = NULL;
-    stv->next_local_offset = 0;
+    stv->next_slot = 0;
+    strcpy(stv->activation_name, "");
 }
 
 /**
@@ -288,6 +288,7 @@ void printSTVariables(type_symbol_table_variables *stv) {
     printf("Numero de variaveis = %d\n", n_var);
     for (i = 0; i < n_var; i++) {
         printf("\tvariavel[%d].name:%s\n", i, stv->variable[i].name);
+        printf("\tvariavel[%d].slot:%d\n", i, stv->variable[i].slot);
         if(stv->variable[i].type == INT){
             printf("\tvariavel[%d].type: INT | value: %d\n", i, *((int*)stv->variable[i].ptr_value));
         }

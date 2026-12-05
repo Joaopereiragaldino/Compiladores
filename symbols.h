@@ -22,15 +22,17 @@
 #define MAX_STRINGSZ 512
 #define MAX_STRINGS 64
 #define MAX_TOKSZ 256 
+/* Limite didatico de chamadas ativas simultaneas por funcao. */
+#define MAX_ACTIVATION_DEPTH 128
+#define ACTIVATION_SLOT_SIZE MAX_CHAR
 
 // Entrada da tabela de simbolos de variaveis
 struct st_symbol_table_entry {
     int type;               // Tipo declarado
     char name[MAX_TOKSZ];   // Nome 
-    int addr;               // Usado para acessar parmetros e variaveis globais
+    int slot;               // Indice do slot local; -1 para variaveis globais
     void *ptr_value;        // Usado para guardar o valor (INT, FLOAT, STRING, CHAR)
-    // ptr_value aponta para memória do próprio compilador. 
-    // O addr descreve onde o programa gerado deve acessar um valor, em relação à base de sua chamada.
+    // ptr_value aponta para memoria do compilador e nao armazena valores de execucao.
 };
 typedef struct st_symbol_table_entry type_symbol_table_entry;
 
@@ -39,7 +41,8 @@ struct st_symbol_table_variables {
     type_symbol_table_entry variable[MAX_SYMBOLS];  // Vetor que armazena as a variveis da tabela de simbolo 
     int n_variables;                                // Quantidade de variaveis que existe 
     struct st_symbol_table_variables *next;         // Ponteiro usado para interligar as TSs
-    int next_local_offset;                          // Quantidade de espaço que foi reservado para variaveis locais
+    int next_slot;                                  // Proximo slot livre nesta tabela local
+    char activation_name[MAX_TOKSZ];                // Nome usado para a area de ativacoes gerada
 };
 typedef struct st_symbol_table_variables type_symbol_table_variables;
 
@@ -88,7 +91,7 @@ extern type_symbol_table_variables *current_scope;
 
 // Manipulacao da TS de variaveis
 type_symbol_table_entry *sym_find(char *s, type_symbol_table_variables *stv);
-type_symbol_table_entry *sym_declare(char *name, int type, int addr, void *ptr_value, type_symbol_table_variables *stv);
+type_symbol_table_entry *sym_declare(char *name, int type, void *ptr_value, type_symbol_table_variables *stv);
 void *alloc_default_value(int type);
 // Manipulacao da TS de strings
 type_symbol_table_string_entry *sym_string_find(char *s);

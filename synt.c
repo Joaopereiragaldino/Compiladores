@@ -19,10 +19,6 @@ static char current_function_return_label[MAX_TOKSZ];  // Nome de saida da funca
 static int last_expression_type = INT;  // Tipo atribuido a ultima expressao 
 static int check_main = false;  // Verifique se o token seguinte vai ser MAIN
 
-static int local_storage_size(int type) {
-    return type == STRING ? MAX_CHAR : 8;
-}
-
 /*
 * Funcao e chamada quando o nome da funcao ja foi consumido, entao o lookhead deve estar em '('
 * Ela verifica os argumentos e pede pro gerador escrever as instrucoes para fazer a chamada da funcao
@@ -148,7 +144,7 @@ int program(void) {
 
     if (ok1 && !erro_sintatico) {
         gen_label(func_main->label);
-        gen_function_begin(current_scope->next_local_offset);
+        gen_function_begin(func_main);
 
         ok2 = statements(); // Essa chamada analisa o bloco principal
     }
@@ -174,7 +170,7 @@ int program(void) {
 
     // O retorno explicito de main chega ao _start e vira o codigo de saida.
     fprintf(output_file, "\txor eax, eax\n");
-    gen_function_end(current_function_return_label);
+    gen_function_end(func_main->name, current_function_return_label);
 
     func_main->implemented = 1;
     func_main->called = 1;  // O ponto de entrada _start chama main
@@ -190,8 +186,10 @@ int program(void) {
         erro_sintatico = true;
     }
 
-    if (!erro_sintatico)
+    if (!erro_sintatico) {
+        gen_activation_data();
         gen_string_literals();
+    }
 
     return (ok1 == true) && (ok2 == true) && !erro_sintatico;
 }
@@ -339,7 +337,7 @@ void func_codes(void) {
             return;
         }
         gen_label(func->label); // Declaracoes definem o tamanho do quadro local.
-        gen_function_begin(current_scope->next_local_offset);
+        gen_function_begin(func);
         if (!statements() || erro_sintatico) {
             current_scope = &global_symbol_table_variables;
             return;
@@ -363,7 +361,7 @@ void func_codes(void) {
             return;
         }
         fprintf(output_file, "\txor eax, eax\n");
-        gen_function_end(current_function_return_label);
+        gen_function_end(func->name, current_function_return_label);
         func->implemented = 1;
     }
     // Verifica se alguma funcao chamada nao foi implementada
@@ -435,14 +433,10 @@ int declaration (void) {
                 }
 
                 void *value_initial = alloc_default_value(var_type);
-                type_symbol_table_entry *declared = sym_declare(var_name, var_type, 0, value_initial, current_scope);
+                type_symbol_table_entry *declared = sym_declare(var_name, var_type, value_initial, current_scope);
                 if (declared == NULL) {
                     erro_sintatico = true;
                     return false;
-                }
-                if (current_scope != &global_symbol_table_variables) {
-                    current_scope->next_local_offset += local_storage_size(var_type);
-                    declared->addr = -current_scope->next_local_offset;
                 }
 
                 ok2 = match(SEMICOLON);
@@ -592,7 +586,7 @@ int statement (void) {
         if(ok1 && ok2){
             search_symbol = sym_find_scope(lexeme_of_id, current_scope);
             if(search_symbol != NULL){
-                gen_read(lexeme_of_id);
+                gen_read(lexeme_of_id, search_symbol->type);
                 return true;
             }
             else {

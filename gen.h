@@ -17,6 +17,7 @@ void genDiv();
 void genNum(char num_string[MAX_TOKEN]);
 void gen_preambule(void);
 void gen_data_section(void);
+void gen_activation_data(void);
 void gen_string_literals(void);
 void gen_preambule_code(void);
 void gen_epilog_code(void);
@@ -30,8 +31,8 @@ void gen_and(void);
 void gen_or(void);
 void gen_jal(char *label);
 void gen_jr(void);
-void gen_function_begin(int local_size);
-void gen_function_end(char *label);
+void gen_function_begin(type_symbol_table_func_entry *func);
+void gen_function_end(char *function_name, char *label);
 void gen_return_value(char *return_label);
 void gen_function_call(char *label, int argc);
 
@@ -45,6 +46,6 @@ void gen_push_var(char *id);
 void gen_push_char(char *id);
 
 
-void gen_read(char*);
+void gen_read(char*, int type);
 void gen_write(char*, int type);
 #endif //_GEN_H_

@@ -5,25 +5,45 @@
 extern type_symbol_table_variables global_symbol_table_variables;
 extern type_symbol_table_variables *current_scope;
 extern type_symbol_table_string symbol_table_string;
+extern type_symbol_table_func symbol_table_func;
 char output_file_name[MAX_CHAR];
 FILE *output_file;
 
-static void symbol_operand(char *id, char *out, size_t out_size) {
+static type_symbol_table_entry *resolve_symbol(char *id, int *is_local) {
     type_symbol_table_entry *sym = NULL;
-
+    *is_local = false;
     if (current_scope != NULL && current_scope != &global_symbol_table_variables) {
         sym = sym_find(id, current_scope);
         if (sym != NULL) {
-            if (sym->addr >= 0)
-                snprintf(out, out_size, "[rbp + %d]", sym->addr);
-            else
-                snprintf(out, out_size, "[rbp - %d]", -sym->addr);
-            return;
+            *is_local = true;
+            return sym;
         }
     }
+    return sym_find(id, &global_symbol_table_variables);
+}
 
-    /* Sem simbolo local, o identificador validado pertence a TSG. */
-    snprintf(out, out_size, "[rel %s]", id);
+static int activation_row_size(type_symbol_table_variables *tsl) {
+    int size = tsl->next_slot * ACTIVATION_SLOT_SIZE;
+    return size > 0 ? size : 1;
+}
+
+static void gen_activation_base(char *function_name) {
+    int row_size = activation_row_size(current_scope);
+    fprintf(output_file, "\tmov r10, [rel __compiler_depth_%s]\n", function_name);
+    fprintf(output_file, "\tdec r10\n\timul r10, %d\n", row_size);
+    fprintf(output_file, "\tlea r11, [rel __compiler_slots_%s]\n", function_name);
+    fprintf(output_file, "\tadd r11, r10\n");
+}
+
+static void gen_symbol_address(char *id, char *reg) {
+    int is_local;
+    type_symbol_table_entry *sym = resolve_symbol(id, &is_local);
+    if (sym != NULL && is_local) {
+        gen_activation_base(current_scope->activation_name);
+        fprintf(output_file, "\tlea %s, [r11 + %d]\n", reg, sym->slot * ACTIVATION_SLOT_SIZE);
+    } else {
+        fprintf(output_file, "\tlea %s, [rel %s]\n", reg, id);
+    }
 }
 
 /**
@@ -101,14 +121,28 @@ void gen_function_call(char *label, int argc) {
     fprintf(output_file, "\tpush rax\n");
 }
 
-void gen_function_begin(int local_size) {
-    int frame_size = (local_size + 15) & ~15;
-    fprintf(output_file, "\tpush rbp\n\tmov rbp, rsp\n");
-    if (frame_size > 0) fprintf(output_file, "\tsub rsp, %d\n", frame_size);
+void gen_function_begin(type_symbol_table_func_entry *func) {
+    int i;
+    int row_size = activation_row_size(func->tsl);
+    fprintf(output_file, "\tmov r10, [rel __compiler_depth_%s]\n", func->name);
+    fprintf(output_file, "\tcmp r10, %d\n\tjae __compiler_activation_overflow\n", MAX_ACTIVATION_DEPTH);
+    fprintf(output_file, "\tinc qword [rel __compiler_depth_%s]\n", func->name);
+    fprintf(output_file, "\timul r10, %d\n", row_size);
+    fprintf(output_file, "\tlea r11, [rel __compiler_slots_%s]\n\tadd r11, r10\n", func->name);
+    fprintf(output_file, "\tmov rdi, r11\n\txor eax, eax\n\tmov ecx, %d\n\trep stosb\n", row_size);
+
+    for (i = 0; i < func->n_params; i++) {
+        type_symbol_table_entry *param = sym_find(func->params[i].name, func->tsl);
+        int argument_offset = 8 + 8 * (func->n_params - 1 - i);
+        if (param != NULL) {
+            fprintf(output_file, "\tmov rax, [rsp + %d]\n", argument_offset);
+            fprintf(output_file, "\tmov [r11 + %d], rax\n", param->slot * ACTIVATION_SLOT_SIZE);
+        }
+    }
 }
 
-void gen_function_end(char *label) {
-    fprintf(output_file, "%s:\n\tmov rsp, rbp\n\tpop rbp\n\tret\n", label);
+void gen_function_end(char *function_name, char *label) {
+    fprintf(output_file, "%s:\n\tdec qword [rel __compiler_depth_%s]\n\tret\n", label, function_name);
 }
 
 void gen_return_value(char *return_label) {
@@ -186,9 +220,24 @@ void gen_data_section(void) {
 
 }
 
-/* NASM quoted strings accept printable bytes directly. Control bytes and
-   quotes are emitted as numeric byte values so every source byte is preserved. */
-static void emit_nasm_string(const char *value) {
+void gen_activation_data(void) {
+    int i;
+
+    fprintf(output_file, "\nsection .text\n__compiler_activation_overflow:\n");
+    fprintf(output_file, "\tmov eax, 60\n\tmov edi, 127\n\tsyscall\n");
+    fprintf(output_file, "\nsection .bss\n");
+    for (i = 0; i < symbol_table_func.n_funcs; i++) {
+        type_symbol_table_func_entry *func = &symbol_table_func.funcs[i];
+        int row_size;
+        if (func->tsl == NULL) continue;
+        row_size = activation_row_size(func->tsl);
+        fprintf(output_file, "__compiler_depth_%s: resq 1\n", func->name);
+        fprintf(output_file, "__compiler_slots_%s: resb %d\n",
+                func->name, MAX_ACTIVATION_DEPTH * row_size);
+    }
+}
+
+static void gen_string_literal(const char *value) {
     const unsigned char *p = (const unsigned char *)value;
     fprintf(output_file, "db \"");
     while (*p != '\0') {
@@ -209,7 +258,7 @@ void gen_string_literals(void) {
     fprintf(output_file, "\nsection .data\n");
     for (i = 0; i < symbol_table_string.n_strings; i++) {
         fprintf(output_file, "%s: ", symbol_table_string.string[i].name);
-        emit_nasm_string(symbol_table_string.string[i].value);
+        gen_string_literal(symbol_table_string.string[i].value);
     }
 }
 
@@ -349,25 +398,36 @@ void gen_bool_label_name(char *name) {
  * @brief Gera codigo para atribuir um valor calculado na expressao (no topo da pilha) a variavel
  */
 void gen_assign_var(char *id) {
-    char operand[128];
-    type_symbol_table_entry *sym = sym_find_scope(id, current_scope);
-    symbol_operand(id, operand, sizeof(operand));
+    int is_local;
+    type_symbol_table_entry *sym = resolve_symbol(id, &is_local);
     fprintf(output_file, "\t; Atribuicao de valor em variavel\n");
     fprintf(output_file, "\tpop rax\n");
-    if (sym != NULL && sym->type == CHAR)
-        fprintf(output_file, "\tmov byte %s, al\n", operand);
-    else
-        fprintf(output_file, "\tmov dword %s, eax\n", operand);
+    if (is_local) {
+        gen_activation_base(current_scope->activation_name);
+        if (sym->type == CHAR)
+            fprintf(output_file, "\tmov byte [r11 + %d], al\n", sym->slot * ACTIVATION_SLOT_SIZE);
+        else
+            fprintf(output_file, "\tmov dword [r11 + %d], eax\n", sym->slot * ACTIVATION_SLOT_SIZE);
+    } else if (sym != NULL && sym->type == CHAR) {
+        fprintf(output_file, "\tmov byte [rel %s], al\n", id);
+    } else {
+        fprintf(output_file, "\tmov dword [rel %s], eax\n", id);
+    }
 }
 
 /**
  * @brief Empilha o valor da variavel para contas e comparacoes
  */
 void gen_push_var(char *id) {
-    char operand[128];
-    symbol_operand(id, operand, sizeof(operand));
+    int is_local;
+    type_symbol_table_entry *sym = resolve_symbol(id, &is_local);
     fprintf(output_file, "\t; Empilha variavel %s\n", id);
-    fprintf(output_file, "\tmov eax, dword %s\n", operand);
+    if (is_local) {
+        gen_activation_base(current_scope->activation_name);
+        fprintf(output_file, "\tmov eax, dword [r11 + %d]\n", sym->slot * ACTIVATION_SLOT_SIZE);
+    } else {
+        fprintf(output_file, "\tmov eax, dword [rel %s]\n", id);
+    }
     fprintf(output_file, "\tpush rax\n");
 }
 
@@ -377,35 +437,65 @@ void gen_push_var(char *id) {
  * @brief Empilha o valor de uma variavel CHAR (1 byte) estendido com zeros
  */
 void gen_push_char(char *id) {
-    char operand[128];
-    symbol_operand(id, operand, sizeof(operand));
+    int is_local;
+    type_symbol_table_entry *sym = resolve_symbol(id, &is_local);
     fprintf(output_file, "\t; Empilha variavel char %s\n", id);
-    fprintf(output_file, "\tmovzx eax, byte %s\n", operand);
+    if (is_local) {
+        gen_activation_base(current_scope->activation_name);
+        fprintf(output_file, "\tmovzx eax, byte [r11 + %d]\n", sym->slot * ACTIVATION_SLOT_SIZE);
+    } else {
+        fprintf(output_file, "\tmovzx eax, byte [rel %s]\n", id);
+    }
     fprintf(output_file, "\tpush rax\n");
 }
 
 // Emissao de instrucoes de Atribuicao no arquivo NASM (.asm)
 void genAssignInt(char *id, char *value) {
-    char operand[128]; symbol_operand(id, operand, sizeof(operand));
-    fprintf(output_file, "\tmov dword %s, %s\n", operand, value);
+    int is_local;
+    type_symbol_table_entry *sym = resolve_symbol(id, &is_local);
+    if (is_local) {
+        gen_activation_base(current_scope->activation_name);
+        fprintf(output_file, "\tmov dword [r11 + %d], %s\n", sym->slot * ACTIVATION_SLOT_SIZE, value);
+    } else {
+        fprintf(output_file, "\tmov dword [rel %s], %s\n", id, value);
+    }
 }
 
 void genAssignFloat(char *id, char *value) {
-    char operand[128]; symbol_operand(id, operand, sizeof(operand));
-    fprintf(output_file, "\tmov dword %s, __float32__(%s)\n", operand, value);
+    int is_local;
+    type_symbol_table_entry *sym = resolve_symbol(id, &is_local);
+    if (is_local) {
+        gen_activation_base(current_scope->activation_name);
+        fprintf(output_file, "\tmov dword [r11 + %d], __float32__(%s)\n", sym->slot * ACTIVATION_SLOT_SIZE, value);
+    } else {
+        fprintf(output_file, "\tmov dword [rel %s], __float32__(%s)\n", id, value);
+    }
 }
 
 void genAssignChar(char *id, char *value) {
-    char operand[128]; symbol_operand(id, operand, sizeof(operand));
-    fprintf(output_file, "\tmov byte %s, %u\n", operand, (unsigned int)(unsigned char)value[0]);
+    int is_local;
+    type_symbol_table_entry *sym = resolve_symbol(id, &is_local);
+    if (is_local) {
+        gen_activation_base(current_scope->activation_name);
+        fprintf(output_file, "\tmov byte [r11 + %d], %u\n", sym->slot * ACTIVATION_SLOT_SIZE,
+                (unsigned int)(unsigned char)value[0]);
+    } else {
+        fprintf(output_file, "\tmov byte [rel %s], %u\n", id,
+                (unsigned int)(unsigned char)value[0]);
+    }
 }
 
 void genAssignString(char *id, type_symbol_table_string_entry *value) {
-    char operand[128];
+    int is_local;
+    type_symbol_table_entry *sym = resolve_symbol(id, &is_local);
     if (value == NULL) return;
-    symbol_operand(id, operand, sizeof(operand));
     fprintf(output_file, "\t; Copia literal para string %s\n", id);
-    fprintf(output_file, "\tlea rdi, %s\n", operand);
+    if (is_local) {
+        gen_activation_base(current_scope->activation_name);
+        fprintf(output_file, "\tlea rdi, [r11 + %d]\n", sym->slot * ACTIVATION_SLOT_SIZE);
+    } else {
+        fprintf(output_file, "\tlea rdi, [rel %s]\n", id);
+    }
     fprintf(output_file, "\tlea rsi, [rel %s]\n", value->name);
     fprintf(output_file, "\tmov ecx, %lu\n", (unsigned long)strlen(value->value) + 1);
     fprintf(output_file, "\trep movsb\n");
@@ -416,20 +506,22 @@ void genAssignString(char *id, type_symbol_table_string_entry *value) {
  * 
  * @param lexeme_of_id nome do identificador
  */
-void gen_read(char *lexeme_of_id) {
-    char operand[128]; symbol_operand(lexeme_of_id, operand, sizeof(operand));
-    /* Para o contexto de uso do comando SCANF:
-    fprintf(output_file, "mov rdi, fmtstr0\n");
-    fprintf(output_file, "mov rsi, %s\n", lexeme_of_id);
-    fprintf(output_file, "mov rax, 0\n");
-    fprintf(output_file, "call scanf\n");*/
-
-    fprintf(output_file, "\n\t;le valor para %s\n", lexeme_of_id);
-    fprintf(output_file, "\tmov edx,4\n");
-    fprintf(output_file, "\tlea ecx,%s\n", operand);
-    fprintf(output_file, "\tmov ebx,0\n");
-    fprintf(output_file, "\tmov eax,3\n");
-    fprintf(output_file, "\tint 0x80\n");
+void gen_read(char *lexeme_of_id, int type) {
+    char label[MAX_CHAR];
+    fprintf(output_file, "\n\t; Le valor para %s\n", lexeme_of_id);
+    gen_symbol_address(lexeme_of_id, "rsi");
+    fprintf(output_file, "\txor edi, edi\n");
+    if (type == STRING)
+        fprintf(output_file, "\tmov edx, %d\n", MAX_CHAR - 1);
+    else
+        fprintf(output_file, "\tmov edx, %d\n", type == CHAR ? 1 : 4);
+    fprintf(output_file, "\txor eax, eax\n\tsyscall\n");
+    if (type == STRING) {
+        gen_label_name(label);
+        fprintf(output_file, "\ttest rax, rax\n\tjs %s\n", label);
+        fprintf(output_file, "\tmov byte [rsi + rax], 0\n");
+        gen_label(label);
+    }
 }
 
 /**
@@ -438,25 +530,20 @@ void gen_read(char *lexeme_of_id) {
  * @param lexeme_of_id nome do identificador
  */
 void gen_write(char *lexeme_of_id, int type) {
-    char operand[128]; symbol_operand(lexeme_of_id, operand, sizeof(operand));
-    fprintf(output_file, "\n\t; Escreve valor de %s\n", lexeme_of_id);
-    if (type != STRING) {
-        /* Preserva a geracao preexistente para os demais tipos. */
-        fprintf(output_file, "\tmov edx,4\n");
-        fprintf(output_file, "\tlea ecx,%s\n", operand);
-        fprintf(output_file, "\tmov ebx,1\n");
-        fprintf(output_file, "\tmov eax,4\n");
-        fprintf(output_file, "\tint 0x80\n");
-        return;
-    }
-    fprintf(output_file, "\tlea rsi, %s\n", operand);
-    fprintf(output_file, "\tmov edi, 1\n");
     char loop_label[MAX_CHAR], done_label[MAX_CHAR];
-    gen_label_name(loop_label);
-    gen_label_name(done_label);
-    fprintf(output_file, "\tmov rdx, rsi\n");
-    gen_label(loop_label);
-    fprintf(output_file, "\tcmp byte [rdx], 0\n\tje %s\n\tinc rdx\n\tjmp %s\n", done_label, loop_label);
-    gen_label(done_label);
-    fprintf(output_file, "\tsub rdx, rsi\n\tmov eax, 1\n\tsyscall\n");
+    fprintf(output_file, "\n\t; Escreve valor de %s\n", lexeme_of_id);
+    gen_symbol_address(lexeme_of_id, "rsi");
+    fprintf(output_file, "\tmov edi, 1\n");
+    if (type == STRING) {
+        gen_label_name(loop_label);
+        gen_label_name(done_label);
+        fprintf(output_file, "\tmov rdx, rsi\n\tlea rcx, [rsi + %d]\n", MAX_CHAR);
+        gen_label(loop_label);
+        fprintf(output_file, "\tcmp rdx, rcx\n\tjae %s\n", done_label);
+        fprintf(output_file, "\tcmp byte [rdx], 0\n\tje %s\n\tinc rdx\n\tjmp %s\n", done_label, loop_label);
+        gen_label(done_label);
+        fprintf(output_file, "\tsub rdx, rsi\n\tmov eax, 1\n\tsyscall\n");
+    } else {
+        fprintf(output_file, "\tmov edx, %d\n\tmov eax, 1\n\tsyscall\n", type == CHAR ? 1 : 4);
+    }
 }
